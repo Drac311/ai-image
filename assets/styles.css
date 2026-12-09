@@ -352,3 +352,5 @@ div.conn { cursor: default; }
   margin: 0; padding: 9px 11px; border-radius: var(--r-sm); font-size: 12.5px; line-height: 1.45;
   border: 1px solid rgba(245, 165, 36, 0.45); background: #231b0c; color: #ffe2ad;
 }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; cursor: pointer; line-height: 1.4; }
+.check input { margin: 2px 0 0; accent-color: var(--accent); }

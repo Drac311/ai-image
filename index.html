@@ -79,6 +79,11 @@
         <label class="label" for="prompt" id="promptLabel">Describe la imagen</label>
         <textarea id="prompt" rows="4" placeholder="Un faro en un acantilado al atardecer, fotografía analógica, grano fino"></textarea>
         <div class="chips" id="chips"></div>
+        <label class="check" id="translateRow">
+          <input type="checkbox" id="translate" checked>
+          <span>Traducir al inglés antes de generar <span class="muted">(el modelo entiende mucho mejor el inglés)</span></span>
+        </label>
+        <p class="hint-left" id="translateHint" hidden>Consejo: escribe el prompt en inglés. El modelo lo entiende mucho mejor que el español.</p>
       </section>
 
       <details class="block advanced" id="advanced">

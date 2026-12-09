@@ -82,6 +82,10 @@ async function init() {
   bind();
   applyMode();
   $("stepsOut").textContent = $("steps").value = store.get("steps", 4);
+  const canTranslate = "Translator" in self;
+  $("translateRow").hidden = !canTranslate;
+  $("translateHint").hidden = canTranslate;
+  $("translate").checked = canTranslate && store.get("translate", true);
   loadHistory();
 
   state.support = await E.checkSupport();
@@ -352,6 +356,10 @@ async function run() {
   if (edit && !state.input) { toast("Sube la imagen que quieres editar."); $("drop").focus(); return; }
   if (!prompt) { toast(edit ? "Escribe qué quieres cambiar." : "Escribe una descripción."); $("prompt").focus(); return; }
 
+  // Traducir al inglés (traductor integrado de Chrome, en el dispositivo). Se prepara ya,
+  // mientras dura el clic del usuario, porque Chrome lo exige para descargar el idioma.
+  const translating = $("translate").checked ? toEnglish(prompt).catch(() => null) : Promise.resolve(null);
+
   // Si el modelo no está descargado, se descarga primero
   if (state.model?.status !== "ready" && !(await download())) return;
 
@@ -360,16 +368,18 @@ async function run() {
   const seedTxt = $("seed").value.trim();
   const seed = seedTxt === "" ? Math.floor(Math.random() * 2 ** 31) : Math.max(0, parseInt(seedTxt, 10) || 0);
   const reference = edit ? state.input.blob : null;
-  const meta = { mode: state.mode, prompt, width, height, steps, size: $("size").value, inputBlob: reference };
-
   const ctrl = new AbortController();
   state.job = { ctrl, steps, runStart: null, firstFraction: 0, t0: performance.now() };
-  setProgress({ text: "Preparando el modelo…", fraction: null });
+  setProgress({ text: $("translate").checked ? "Traduciendo el prompt…" : "Preparando el modelo…", fraction: null });
   refreshView();
   renderModel();
 
+  const english = await translating;
+  const promptUsed = english && english.trim() && english.trim() !== prompt ? english.trim() : prompt;
+  const meta = { mode: state.mode, prompt, promptUsed, width, height, steps, size: $("size").value, inputBlob: reference };
+
   try {
-    const out = await E.run({ prompt, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onEngineEvent });
+    const out = await E.run({ prompt: promptUsed, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onEngineEvent });
     const elapsed = (performance.now() - state.job.t0) / 1000;
     const item = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
@@ -388,6 +398,40 @@ async function run() {
     if (aborted) toast("Cancelado.");
     else { console.error(err); showError(friendlyError(err)); }
   }
+}
+
+// ---------------------------------------------------------------- traducción (Chrome, en el dispositivo)
+let translators = {};
+// Las APIs integradas a veces no responden (componente sin instalar): nunca esperar indefinidamente.
+const within = (ms, p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+async function toEnglish(text) {
+  try { return await within(90000, toEnglishInner(text)); }
+  catch { toast("No se pudo traducir el prompt; se usa tal cual."); return null; }
+}
+async function toEnglishInner(text) {
+  if (!("Translator" in self)) return null;
+  let source = "es";
+  if ("LanguageDetector" in self) {
+    try {
+      const det = await within(4000, LanguageDetector.create());
+      const [top] = await within(4000, det.detect(text));
+      if (top?.detectedLanguage === "en" && top.confidence > 0.5) return null; // ya está en inglés
+      if (top?.detectedLanguage && top.detectedLanguage !== "und" && top.confidence > 0.5) source = top.detectedLanguage;
+    } catch {}
+  }
+  const opts = { sourceLanguage: source, targetLanguage: "en" };
+  const av = await within(5000, Translator.availability(opts));
+  if (av === "unavailable") return null;
+  translators[source] ??= Translator.create({
+    ...opts,
+    monitor(m) {
+      m.addEventListener("downloadprogress", (e) => {
+        if (state.job) setProgress({ text: `Descargando el traductor ${Math.round(e.loaded * 100)}%`, fraction: e.loaded });
+      });
+    },
+  }).catch((e) => { delete translators[source]; throw e; });
+  const tr = await translators[source];
+  return await within(15000, tr.translate(text));
 }
 
 function friendlyError(err) {
@@ -474,7 +518,9 @@ function showItem(item) {
   const secs = item.elapsed ? ` · ${item.elapsed} s` : "";
   $("resultInfo").innerHTML =
     `<strong>${kind}</strong> · ${item.width}×${item.height} · ${item.steps} pasos · semilla ${item.seed}${secs}<br>` +
-    `<span title="${escapeHtml(item.prompt)}">${escapeHtml(truncate(item.prompt, 120))}</span>`;
+    `<span title="${escapeHtml(item.prompt)}">${escapeHtml(truncate(item.prompt, 120))}</span>` +
+    (item.promptUsed && item.promptUsed !== item.prompt
+      ? `<br><span class="muted" title="${escapeHtml(item.promptUsed)}">Enviado al modelo: ${escapeHtml(truncate(item.promptUsed, 120))}</span>` : "");
   $("downloadBtn").href = state.resultUrl;
   $("downloadBtn").download = `ai-image_${item.mode}_${item.seed}.png`;
   showError("");
@@ -597,6 +643,7 @@ function bind() {
 
   $("steps").addEventListener("input", () => { $("stepsOut").textContent = $("steps").value; store.set("steps", Number($("steps").value)); });
   $("size").addEventListener("change", () => store.set("size", $("size").value));
+  $("translate").addEventListener("change", () => store.set("translate", $("translate").checked));
   $("seedRandom").addEventListener("click", () => { $("seed").value = ""; toast("Semilla aleatoria."); });
 
   const drop = $("drop");
