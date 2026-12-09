@@ -1,138 +1,73 @@
 # AI Image Local
 
-Genera y edita imágenes con **FLUX.1 [dev]**, **FLUX.1 Kontext [dev]** y **Qwen-Image-Edit**, ejecutándose **en tu propia GPU**. La web está en GitHub Pages y tus imágenes nunca salen de tu ordenador.
+Genera y edita imágenes con **FLUX.2 Klein 4B** directamente en tu navegador. La IA se ejecuta en tu GPU mediante **WebGPU**, igual que WebLLM, así que no hay servidor, ni instalación, ni cuentas. Tus imágenes y tus prompts no salen de tu ordenador.
 
 **Web:** https://drac311.github.io/ai-image/
 
-| Modelo | Cuantización | Para qué | Imagen de entrada |
-|---|---|---|---|
-| FLUX.1 [dev] | FP8 (float8_e4m3fn) | Crear imágenes desde texto | No |
-| FLUX.1 Kontext [dev] | FP8 (float8_e4m3fn) | Editar con instrucciones conservando personajes y estilo. Sin imagen, genera | Opcional |
-| Qwen-Image-Edit | NF4 (bitsandbytes 4 bits) | Edición semántica y de apariencia; muy bueno cambiando texto dentro de la imagen | Obligatoria |
+## Cómo funciona
 
----
+1. Al abrir la web, comprueba si tu navegador tiene WebGPU y qué GPU tienes.
+2. **Detecta si el modelo ya está descargado** en el almacenamiento privado del navegador (OPFS).
+3. Si no lo está, **lo descarga una sola vez**: unos 5,7 GB en ordenador o 3,6 GB en móvil. Ves el progreso y la velocidad, puedes pausar, y si se corta continúa donde se quedó.
+4. Genera o edita imágenes dentro de la pestaña:
+   - **Generar:** describe la imagen que quieres.
+   - **Editar:** sube una imagen (arrastrándola, haciendo clic o pegándola con Ctrl+V) y escribe qué quieres cambiar.
 
-## Cómo funciona (y por qué no corre 100 % dentro del navegador)
-
-La idea es la de WebLLM: abres una web y la IA corre en tu máquina. La diferencia es el tamaño. Estos modelos pesan entre 12 y 20 GB **ya cuantizados**, y los formatos FP8 y NF4 dependen de CUDA y PyTorch. A día de hoy ningún navegador puede cargarlos con WebGPU: los límites de memoria por pestaña y por buffer son mucho menores, y no existe un motor web para estos modelos.
-
-Por eso el proyecto se divide en dos partes:
-
-```
-┌────────────────────────────┐        HTTP local        ┌──────────────────────────────┐
-│  Web (GitHub Pages)        │  ───────────────────────▶ │  Motor local (tu PC)         │
-│  index.html + assets/      │   http://127.0.0.1:7860   │  server/ · PyTorch + diffusers│
-│  Interfaz, historial       │ ◀───────────────────────  │  Usa tu GPU NVIDIA           │
-└────────────────────────────┘        imágenes PNG       └──────────────────────────────┘
-```
-
-- **La web** es solo el mando. Puedes usarla desde GitHub Pages o desde el propio motor en `http://127.0.0.1:7860`, sin internet.
-- **El motor** carga los modelos en tu GPU, procesa los trabajos en cola e informa del progreso paso a paso. Solo acepta conexiones desde tu propio equipo.
+En las visitas siguientes el modelo ya está guardado y no se vuelve a descargar.
 
 ## Requisitos
 
-- **GPU NVIDIA** con 12 GB de VRAM como mínimo; se recomiendan entre 16 y 24 GB. Funciona con RTX 30, 40 y 50.
-- **32 GB de RAM** recomendados: la primera carga de cada modelo pasa por la RAM.
-- **Python 3.10 – 3.12** y drivers NVIDIA recientes.
-- **Disco:** unos 35 GB por cada modelo FLUX y unos 58 GB para Qwen-Image-Edit, que es lo que ocupan en la caché de Hugging Face (`~/.cache/huggingface`). Solo se descarga el modelo que uses.
+- **Navegador con WebGPU:** Chrome o Edge 121+, o Safari 18+. Firefox todavía no lo tiene activado por defecto en todos los sistemas.
+- **GPU:** una tarjeta dedicada o un Mac con chip M. El modelo ocupa unos 4 GB de memoria de GPU dentro del navegador.
+- **Espacio en disco:** unos 6 GB libres para el modelo.
+- En móviles se usa automáticamente una versión INT4 que carga los pesos por partes desde el disco. Es más lenta, pero cabe en un iPhone.
 
-## Instalación
-
-1. **Descarga el proyecto**
-   ```bash
-   git clone https://github.com/Drac311/ai-image
-   cd ai-image
-   ```
-
-2. **Acepta las licencias de FLUX en Hugging Face**, que son repos con acceso restringido:
-   - https://huggingface.co/black-forest-labs/FLUX.1-dev
-   - https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev
-
-   Después crea un token de lectura en https://huggingface.co/settings/tokens e inicia sesión. Qwen-Image-Edit no necesita este paso.
-   ```bash
-   pip install -U huggingface_hub
-   hf auth login
-   ```
-
-3. **Arranca el motor**
-   - Windows: doble clic en `start-windows.bat`
-   - Linux / WSL: `chmod +x start-linux.sh && ./start-linux.sh`
-
-   La primera vez crea un entorno virtual e instala PyTorch con CUDA y las dependencias, lo que tarda unos minutos. Al terminar se abre `http://127.0.0.1:7860`.
-
-4. **Úsalo.** Abre la web local o https://drac311.github.io/ai-image/. Si el navegador pregunta por acceso a la **red local**, permítelo.
-
-> La **primera** generación con cada modelo descarga sus pesos. Son varias decenas de GB, así que puede tardar bastante. El progreso de la descarga aparece en la consola del motor.
+Para comprobar WebGPU en Chrome, abre `chrome://gpu` y busca que "WebGPU" diga *Hardware accelerated*.
 
 ## Uso
 
-- **Generar:** elige *FLUX.1 [dev]* (o *Kontext* sin imagen), describe la imagen y pulsa **Generar imagen**.
-- **Editar:** elige *Kontext* o *Qwen-Image-Edit*, sube una imagen (arrastrándola, haciendo clic o pegándola con **Ctrl+V**), escribe qué quieres cambiar y pulsa **Editar imagen**. El resultado muestra un comparador antes/después.
-- **Encadenar ediciones:** en cualquier resultado, pulsa **Editar esta imagen**.
-- **Repetir un resultado:** **Reusar ajustes** carga el prompt, los parámetros y la semilla.
-- **Historial:** se guarda en tu navegador (IndexedDB). Además, el motor guarda cada imagen en la carpeta `outputs/`.
-- **Ctrl+Enter** lanza el trabajo.
+- **Tamaño:** hasta 1024×1024 o formatos 3:4, 4:3, 9:16 y 16:9. Las imágenes más pequeñas salen más rápido.
+- **Pasos:** el valor recomendado es 4. Con 1 o 2 pasos va más rápido; con más, la imagen sale algo más nítida.
+- **Editar esta imagen:** encadena ediciones sobre un resultado.
+- **Reusar ajustes:** carga el prompt, el tamaño, los pasos y la semilla para repetir o variar un resultado.
+- **Historial:** se guarda en tu navegador (IndexedDB).
+- **Borrar del navegador**, en la tarjeta del modelo, libera los GB que ocupa.
 
-### Consejos de prompts para edición
+### Límites de la edición
 
-- Kontext: sé explícito con lo que **no** debe cambiar. Por ejemplo: *"Cambia el fondo a una playa, mantén a la persona con la misma pose y ropa"*.
-- Qwen-Image-Edit: para cambiar texto, pon el texto nuevo entre comillas: *"Cambia el texto del cartel por \"ABIERTO\""*.
+Para editar, el modelo usa una versión reducida de tu imagen (256×256) y su **recorte cuadrado central**. En la vista previa verás marcada la zona que se usa. Funciona bien para cambiar el fondo, el estilo, la ropa o la iluminación, pero no conserva detalles muy finos de la imagen original.
 
-## Configuración
+### ¿Por qué FLUX.2 Klein y no FLUX.1 dev, Kontext o Qwen-Image-Edit?
 
-Variables de entorno que puedes definir antes de arrancar el motor:
+Esos modelos tienen entre 12.000 y 20.000 millones de parámetros, y nadie los ha adaptado para ejecutarse en un navegador. Además, una pestaña solo puede usar unos 5 GB de memoria de GPU. FLUX.2 Klein 4B es de Black Forest Labs, los creadores de FLUX: es el modelo más capaz de esa familia que cabe en un navegador, y genera y edita con el mismo modelo.
 
-| Variable | Valor por defecto | Descripción |
-|---|---|---|
-| `AI_IMAGE_OFFLOAD` | `model` | `model`: mueve cada parte del modelo a la GPU solo cuando la usa (12–16 GB). `none`: todo en la GPU, más rápido (24 GB o más). `sequential`: mínima VRAM (8–10 GB), muy lento. |
-| `AI_IMAGE_PORT` | `7860` | Puerto del motor. |
-| `AI_IMAGE_HOST` | `127.0.0.1` | Usa `0.0.0.0` solo si quieres acceder desde otro equipo de tu red. |
-| `AI_IMAGE_ORIGINS` | — | Orígenes web extra permitidos, separados por comas (por ejemplo, si haces un fork con otra URL de Pages). |
-| `AI_IMAGE_OUTPUT` | `./outputs` | Carpeta donde se guardan las imágenes. |
-| `AI_IMAGE_MOCK` | `0` | `1` = modo de prueba sin GPU: devuelve imágenes de ejemplo. Sirve para probar la interfaz. |
-| `FLUX_DEV_REPO` | `black-forest-labs/FLUX.1-dev` | Repo de Hugging Face del modelo. |
-| `FLUX_KONTEXT_REPO` | `black-forest-labs/FLUX.1-Kontext-dev` | Repo de Hugging Face del modelo. |
-| `QWEN_EDIT_REPO` | `Qwen/Qwen-Image-Edit` | También admite `Qwen/Qwen-Image-Edit-2509` o `-2511` (versiones más nuevas). |
+## Desarrollo
 
-Ejemplos:
-```bat
-:: Windows (cmd)
-set AI_IMAGE_OFFLOAD=none
-start-windows.bat
-```
+Es una web estática sin compilación. Para probarla en local basta con cualquier servidor de archivos:
+
 ```bash
-# Linux
-AI_IMAGE_OFFLOAD=sequential ./start-linux.sh
+python3 -m http.server 8000
+# abre http://localhost:8000
 ```
 
-## Detalles técnicos de la cuantización
+Añade `?demo` a la URL (`http://localhost:8000/?demo`) para probar la interfaz con un motor simulado, sin GPU ni descargas.
 
-- **FP8 (FLUX dev y Kontext):** el transformer y el codificador T5 se guardan en VRAM en `float8_e4m3fn`. Cada capa se convierte a `bfloat16` justo en el momento de calcular (*layerwise casting* de diffusers). Así la memoria se reduce a la mitad con una pérdida de calidad mínima, y funciona en cualquier GPU NVIDIA, sin necesitar una Ada o una Hopper.
-- **NF4 (Qwen-Image-Edit):** el transformer de 20B y el codificador Qwen2.5-VL se cuantizan a 4 bits NF4 con doble cuantización (bitsandbytes) al cargar. El cálculo se hace en `bfloat16`.
-- Solo hay **un modelo en memoria a la vez**. Al cambiar de modelo, el anterior se descarga. También puedes liberar la VRAM a mano desde el botón de conexión → **Liberar VRAM**.
+### Estructura
 
-## API del motor
+| Archivo | Qué hace |
+|---|---|
+| `index.html`, `assets/styles.css` | Interfaz |
+| `assets/app.js` | Lógica de la interfaz, historial, progreso |
+| `assets/engine.js` | Comprobación de WebGPU, detección y descarga del modelo, generación y edición |
+| `assets/engine-demo.js` | Motor simulado (`?demo`) |
+| `vendor/flux-klein.js/` | Motor WebGPU de FLUX.2 Klein (copia de [flux-klein.js](https://www.npmjs.com/package/flux-klein.js) 0.7.0) |
+| `coi-serviceworker.min.js` | Activa el aislamiento entre orígenes en GitHub Pages, para que ONNX Runtime pueda usar varios hilos de CPU |
 
-| Método | Ruta | Descripción |
-|---|---|---|
-| GET | `/api/health` | Estado, GPU, VRAM y modelo cargado |
-| GET | `/api/models` | Modelos disponibles y valores por defecto |
-| POST | `/api/jobs` | Crea un trabajo (multipart: `model`, `prompt`, `negative_prompt`, `steps`, `guidance`, `width`, `height`, `seed`, `image`) |
-| GET | `/api/jobs/{id}` | Progreso: `queued`, `loading`, `running`, `done`, `error` o `cancelled` |
-| GET | `/api/jobs/{id}/image` | Resultado en PNG |
-| POST | `/api/jobs/{id}/cancel` | Cancela el trabajo |
-| POST | `/api/unload` | Libera la VRAM |
+Dependencias que se cargan desde jsDelivr: `onnxruntime-web` 1.31.1 y `@huggingface/transformers` 4.3.2 (solo el tokenizador). Los pesos se descargan del repositorio [radames/flux2-klein-edge-web](https://huggingface.co/radames/flux2-klein-edge-web) en Hugging Face.
 
-## Problemas frecuentes
-
-- **"Motor desconectado" en la web de GitHub Pages:** comprueba que el motor está en marcha y acepta el permiso de *red local* del navegador. Safari bloquea las conexiones de una web HTTPS a `localhost`: usa Chrome, Edge o Firefox, o abre directamente `http://127.0.0.1:7860`.
-- **Sin acceso al modelo (401/403):** no has aceptado la licencia de FLUX en Hugging Face o no has iniciado sesión con `hf auth login`.
-- **La GPU se queda sin memoria (out of memory):** usa un formato más pequeño o arranca con `AI_IMAGE_OFFLOAD=sequential`.
-- **La RAM se llena durante la primera carga:** cierra otros programas. El modelo pasa por la RAM antes de llegar a la GPU.
-- **Reinstalar:** borra la carpeta `.venv` y vuelve a ejecutar el script de arranque.
-
-## Licencias
+## Licencias y créditos
 
 - Código de este proyecto: MIT.
-- FLUX.1 [dev] y FLUX.1 Kontext [dev]: [FLUX.1 [dev] Non-Commercial License](https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/main/LICENSE.md). Uso no comercial.
-- Qwen-Image-Edit: Apache 2.0.
+- [flux-klein.js](https://www.npmjs.com/package/flux-klein.js), de Radames Ajna: MIT.
+- [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker), de Guido Zuidhof: MIT.
+- [FLUX.2 Klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), de Black Forest Labs: Apache 2.0.

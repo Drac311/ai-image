@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Image Local — FLUX y Qwen en tu GPU</title>
-  <meta name="description" content="Genera y edita imágenes con FLUX.1 [dev], FLUX.1 Kontext y Qwen-Image-Edit ejecutándose en tu propio ordenador.">
+  <title>AI Image Local: genera y edita imágenes en tu navegador</title>
+  <meta name="description" content="Genera y edita imágenes con FLUX.2 Klein 4B ejecutándose en tu navegador con WebGPU. Sin servidores ni instalación.">
+  <!-- Activa el aislamiento entre orígenes en GitHub Pages: permite usar varios hilos de CPU -->
+  <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
   <link rel="stylesheet" href="assets/styles.css">
 </head>
@@ -16,22 +18,45 @@
       </span>
       <span class="brand-name">AI Image <em>Local</em></span>
     </div>
-    <button class="conn" id="connBtn" type="button" title="Ajustes de conexión">
-      <span class="dot" id="connDot"></span>
-      <span id="connText">Buscando motor…</span>
-    </button>
+    <div class="conn" id="gpuPill" title="Estado de WebGPU">
+      <span class="dot" id="gpuDot"></span>
+      <span id="gpuText">Comprobando WebGPU…</span>
+    </div>
   </header>
 
   <main class="layout">
     <!-- ============ Panel de control ============ -->
     <form class="panel controls" id="form" autocomplete="off">
-      <section class="block">
-        <h2 class="label">Modelo</h2>
-        <div class="models" id="models" role="radiogroup" aria-label="Modelo"></div>
+      <!-- Modelo -->
+      <section class="model-card" id="modelCard">
+        <div class="model-head">
+          <div>
+            <div class="model-name">FLUX.2 Klein 4B</div>
+            <div class="model-sub">Genera y edita · se ejecuta en tu GPU</div>
+          </div>
+          <span class="model-quant" id="modelQuant">INT8</span>
+        </div>
+        <div class="model-status">
+          <span class="dot" id="modelDot"></span>
+          <span id="modelStatus">Comprobando si está descargado…</span>
+        </div>
+        <div class="dl" id="dlBox" hidden>
+          <div class="bar"><div id="dlBar"></div></div>
+          <div class="dl-meta"><span id="dlText"></span><span id="dlSpeed"></span></div>
+        </div>
+        <div class="model-actions">
+          <button type="button" class="ghost" id="dlBtn" hidden>Descargar modelo</button>
+          <button type="button" class="link" id="delModel" hidden>Borrar del navegador</button>
+        </div>
       </section>
 
-      <section class="block" id="inputBlock">
-        <h2 class="label" id="inputLabel">Imagen para editar</h2>
+      <div class="tabs" role="tablist" aria-label="Modo">
+        <button type="button" role="tab" class="tab" id="tabGen" aria-selected="true">Generar</button>
+        <button type="button" role="tab" class="tab" id="tabEdit" aria-selected="false">Editar</button>
+      </div>
+
+      <section class="block" id="inputBlock" hidden>
+        <h2 class="label">Imagen para editar</h2>
         <label class="drop" id="drop" tabindex="0">
           <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
           <div class="drop-empty" id="dropEmpty">
@@ -40,12 +65,13 @@
             <span>También puedes pegarla con Ctrl+V · PNG, JPG, WebP</span>
           </div>
           <div class="drop-preview" id="dropPreview" hidden>
-            <img id="inputImg" alt="Imagen de entrada">
+            <div class="crop"><div class="crop-inner"><img id="inputImg" alt="Imagen de entrada"><div class="crop-box" id="cropBox"></div></div></div>
             <div class="drop-meta"><span id="inputMeta"></span>
               <button type="button" class="link" id="clearInput">Quitar</button>
             </div>
           </div>
         </label>
+        <p class="hint-left">El modelo usa el recorte cuadrado central de la imagen.</p>
       </section>
 
       <section class="block">
@@ -56,30 +82,14 @@
 
       <details class="block advanced" id="advanced">
         <summary>Ajustes avanzados</summary>
-        <div class="field" id="negField">
-          <label class="label" for="negative">Prompt negativo</label>
-          <input id="negative" type="text" placeholder="borroso, baja calidad">
-        </div>
-        <div class="field" id="sizeField">
-          <label class="label" for="size">Formato</label>
-          <select id="size">
-            <option value="1024x1024">Cuadrado 1:1 · 1024×1024</option>
-            <option value="896x1152">Retrato 3:4 · 896×1152</option>
-            <option value="832x1216">Retrato 2:3 · 832×1216</option>
-            <option value="768x1344">Vertical 9:16 · 768×1344</option>
-            <option value="1152x896">Paisaje 4:3 · 1152×896</option>
-            <option value="1216x832">Paisaje 3:2 · 1216×832</option>
-            <option value="1344x768">Panorámico 16:9 · 1344×768</option>
-            <option value="768x768">Rápido · 768×768</option>
-          </select>
+        <div class="field">
+          <label class="label" for="size">Tamaño</label>
+          <select id="size"></select>
         </div>
         <div class="field">
           <div class="row-between"><label class="label" for="steps">Pasos</label><output id="stepsOut"></output></div>
-          <input id="steps" type="range" min="4" max="60" step="1">
-        </div>
-        <div class="field">
-          <div class="row-between"><label class="label" for="guidance" id="guidanceLabel">Guía</label><output id="guidanceOut"></output></div>
-          <input id="guidance" type="range" min="1" max="10" step="0.1">
+          <input id="steps" type="range" min="1" max="8" step="1" value="4">
+          <span class="hint-left">4 es el equilibrio recomendado. Más pasos = algo más nítido y más lento.</span>
         </div>
         <div class="field">
           <label class="label" for="seed">Semilla</label>
@@ -88,7 +98,6 @@
             <button type="button" class="ghost" id="seedRandom" title="Semilla aleatoria">Aleatoria</button>
           </div>
         </div>
-        <button type="button" class="link" id="resetParams">Restablecer valores del modelo</button>
       </details>
 
       <div class="actions">
@@ -101,21 +110,27 @@
     <!-- ============ Escenario ============ -->
     <section class="stage">
       <div class="viewer panel" id="viewer">
-        <!-- Sin conexión -->
-        <div class="setup" id="setup" hidden>
-          <h1>Conecta tu motor local</h1>
-          <p>Los modelos se ejecutan en <strong>tu GPU</strong>, no en internet. Esta web solo es el mando. Arranca el motor una vez y quedará conectado.</p>
+        <!-- Navegador no compatible -->
+        <div class="setup" id="unsupported" hidden>
+          <h1 id="unsTitle">Tu navegador no puede ejecutar el modelo</h1>
+          <p id="unsText"></p>
+          <ul class="checklist">
+            <li>Usa <strong>Chrome o Edge 121+</strong> (o Safari 18+) en un ordenador con una GPU dedicada o un Mac con chip M.</li>
+            <li>Comprueba en <code class="inline">chrome://gpu</code> que «WebGPU» aparece como <em>Hardware accelerated</em>.</li>
+            <li>Actualiza los drivers de tu tarjeta gráfica.</li>
+          </ul>
+        </div>
+
+        <!-- Hace falta descargar -->
+        <div class="setup" id="needModel" hidden>
+          <h1>Todo se ejecuta en tu navegador</h1>
+          <p>FLUX.2 Klein 4B funciona dentro de esta pestaña usando tu GPU con WebGPU. Tus imágenes y tus prompts no salen de tu ordenador.</p>
           <ol class="steps">
-            <li><span>1</span><div><strong>Descarga el proyecto</strong>
-              <code>git clone https://github.com/Drac311/ai-image</code></div></li>
-            <li><span>2</span><div><strong>Acepta las licencias de FLUX en Hugging Face</strong> e inicia sesión
-              <code>hf auth login</code></div></li>
-            <li><span>3</span><div><strong>Arranca el motor</strong>
-              <code>start-windows.bat</code><small>o <code class="inline">./start-linux.sh</code> en Linux</small></div></li>
+            <li><span>1</span><div><strong>Descarga el modelo una sola vez</strong> (<span id="needSize">5,6 GB</span>). Queda guardado en el navegador para las siguientes visitas.</div></li>
+            <li><span>2</span><div><strong>Escribe lo que quieres</strong> o sube una imagen para editarla.</div></li>
+            <li><span>3</span><div><strong>Genera.</strong> La primera vez tarda algo más, porque sube el modelo a la GPU.</div></li>
           </ol>
-          <p class="muted">Necesitas una GPU NVIDIA con 12 GB de VRAM o más (16–24 GB recomendado) y unos 32 GB de RAM. <a href="https://github.com/Drac311/ai-image#readme" target="_blank" rel="noopener">Guía completa</a></p>
-          <p class="muted" id="setupNote" hidden>¿Ya está en marcha? Si el navegador pregunta por acceso a dispositivos de la <strong>red local</strong>, permítelo. Safari bloquea esta conexión: usa Chrome, Edge o Firefox, o abre directamente <a href="http://127.0.0.1:7860" target="_blank" rel="noopener">http://127.0.0.1:7860</a>.</p>
-          <button type="button" class="ghost" id="retryBtn">Reintentar conexión</button>
+          <button type="button" class="primary" id="needDl">Descargar modelo</button>
         </div>
 
         <!-- Vacío -->
@@ -124,13 +139,13 @@
             <svg viewBox="0 0 64 64"><rect x="6" y="10" width="52" height="44" rx="6"/><path d="M14 46l12-15 9 11 6-6 9 10"/><circle cx="42" cy="22" r="4"/></svg>
           </div>
           <h1 id="emptyTitle">Tu primera imagen aparecerá aquí</h1>
-          <p id="emptyText">Elige un modelo, escribe lo que quieres y pulsa Generar.</p>
+          <p id="emptyText">Escribe lo que quieres y pulsa Generar.</p>
         </div>
 
         <!-- Progreso -->
         <div class="progress" id="progress" hidden>
-          <div class="progress-ring"><span id="progressPct">0%</span></div>
-          <p class="progress-msg" id="progressMsg">En cola</p>
+          <div class="progress-ring"><span id="progressPct"></span></div>
+          <p class="progress-msg" id="progressMsg">Preparando…</p>
           <div class="bar"><div id="progressBar"></div></div>
           <p class="muted" id="progressEta"></p>
         </div>
@@ -150,8 +165,8 @@
           <figcaption class="result-bar">
             <div class="result-info" id="resultInfo"></div>
             <div class="result-actions">
-              <button type="button" class="ghost" id="useAsInput" title="Editar esta imagen">Editar esta imagen</button>
-              <button type="button" class="ghost" id="reuseBtn" title="Cargar prompt y ajustes">Reusar ajustes</button>
+              <button type="button" class="ghost" id="useAsInput">Editar esta imagen</button>
+              <button type="button" class="ghost" id="reuseBtn">Reusar ajustes</button>
               <a class="ghost btn" id="downloadBtn" download>Descargar</a>
             </div>
           </figcaption>
@@ -168,35 +183,19 @@
     </section>
   </main>
 
-  <dialog id="settings">
-    <form method="dialog" class="dialog">
-      <h2>Conexión con el motor</h2>
-      <p class="muted">Dirección donde corre el motor local en tu ordenador.</p>
-      <label class="label" for="serverUrl">URL del motor</label>
-      <input id="serverUrl" type="url" placeholder="http://127.0.0.1:7860">
-      <div class="status-box" id="statusBox"></div>
-      <div class="dialog-actions">
-        <button type="button" class="ghost" id="unloadBtn" title="Libera la VRAM">Liberar VRAM</button>
-        <span class="spacer"></span>
-        <button value="cancel" class="ghost">Cerrar</button>
-        <button type="button" class="primary" id="saveServer">Guardar y conectar</button>
-      </div>
-    </form>
-  </dialog>
-
   <dialog id="confirm">
     <form method="dialog" class="dialog small">
-      <h2>¿Borrar todo el historial?</h2>
-      <p class="muted">Se eliminarán las imágenes guardadas en este navegador. Las copias en la carpeta <code class="inline">outputs</code> del motor no se tocan.</p>
+      <h2 id="confirmTitle">¿Borrar todo el historial?</h2>
+      <p class="muted" id="confirmText">Se eliminarán las imágenes guardadas en este navegador.</p>
       <div class="dialog-actions">
         <span class="spacer"></span>
-        <button value="cancel" class="ghost">Conservar</button>
-        <button value="ok" class="danger">Borrar historial</button>
+        <button value="cancel" class="ghost" id="confirmNo">Conservar</button>
+        <button value="ok" class="danger" id="confirmYes">Borrar</button>
       </div>
     </form>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="assets/app.js"></script>
+  <script type="module" src="assets/app.js"></script>
 </body>
 </html>
