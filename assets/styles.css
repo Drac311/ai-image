@@ -348,3 +348,7 @@ div.conn { cursor: default; }
 .setup .primary { margin-top: 4px; padding: 11px 18px; }
 .before img.cover { object-fit: cover; }
 .crop-inner { position: relative; display: inline-block; line-height: 0; max-width: 100%; }
+.model-warn {
+  margin: 0; padding: 9px 11px; border-radius: var(--r-sm); font-size: 12.5px; line-height: 1.45;
+  border: 1px solid rgba(245, 165, 36, 0.45); background: #231b0c; color: #ffe2ad;
+}

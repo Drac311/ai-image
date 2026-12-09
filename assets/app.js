@@ -179,6 +179,13 @@ function renderModel(progress) {
     btn.textContent = `Descargar modelo (${E.fmtBytes(m.total)})`;
     $("delModel").hidden = true;
   }
+  // Aviso si el navegador da poco espacio a esta web (incógnito, Brave, Safari…)
+  const warn = $("modelWarn");
+  if (m.lowQuota && m.status !== "ready" && !dling && E.storageAdvice) {
+    warn.textContent = `Este navegador solo deja guardar ${E.fmtBytes(Math.max(0, m.quota - (m.usage || 0)))} para esta web, ` +
+      `y el modelo necesita ${E.fmtBytes(m.total)}. No depende de tu disco. ${E.storageAdvice()}`;
+    warn.hidden = false;
+  } else warn.hidden = true;
   btn.disabled = !!state.support?.reason || !!state.job;
   $("needDl").textContent = dling ? "Descargando…" : m.status === "partial" ? "Continuar descarga" : `Descargar modelo (${E.fmtBytes(m.total)})`;
   $("needDl").disabled = btn.disabled || dling;

@@ -127,6 +127,7 @@ export async function scanModel() {
     status: done === list.length ? "ready" : bytes > 0 ? "partial" : "missing",
     bytes, total: TOTAL_BYTES, files: list.length, done,
     quota: est?.quota ?? null, usage: est?.usage ?? null, persisted: !!persisted,
+    lowQuota: est?.quota != null && est.quota - (est.usage || 0) < (TOTAL_BYTES - bytes) * 1.02,
   };
 }
 
@@ -138,7 +139,6 @@ export async function downloadModel({ onProgress, signal } = {}) {
     fetchImpl: (url, init = {}) => fetch(url, { ...init, signal }),
   });
   const persisted = await cache.requestPersistence().catch(() => false);
-  const state = await scanModel();
   const list = files();
   // Recalcular qué está completo con el mismo criterio que scanModel
   const dir = await cacheDir();
@@ -151,32 +151,48 @@ export async function downloadModel({ onProgress, signal } = {}) {
     if (names.has(key) && names.has(key + ".etag") && !names.has(key + ".part")) base += f.size;
     else pending.push(f);
   }
-  const free = state.quota != null && state.usage != null ? state.quota - state.usage : null;
-  const need = TOTAL_BYTES - state.bytes;
-  if (free != null && free < need * 1.05) {
-    throw Object.assign(new Error(
-      `No hay espacio suficiente: el navegador permite ${fmtBytes(free)} y faltan ${fmtBytes(need)}. ` +
-      "Libera espacio en el disco o borra datos de otras webs."), { quota: true });
-  }
-
+  // El límite que informa el navegador es orientativo: no bloqueamos por él. Si de verdad
+  // no cabe, la escritura falla y se explica la causa (ver storageAdvice).
   let t0 = performance.now(), b0 = base, speed = 0;
   for (let i = 0; i < pending.length; i++) {
     if (signal?.aborted) throw abortError();
     const f = pending[i];
-    await cache.cachedFetch(f.url, {
-      noData: true,
-      retries: 3,
-      onProgress: (loaded) => {
-        const now = performance.now();
-        const total = base + Math.min(loaded, f.size);
-        if (now - t0 > 700) { speed = ((total - b0) / (now - t0)) * 1000; t0 = now; b0 = total; }
-        onProgress?.({ loaded: total, total: TOTAL_BYTES, file: f.path, index: i + 1, count: pending.length, speed });
-      },
-    });
+    try {
+      await cache.cachedFetch(f.url, {
+        noData: true,
+        retries: 3,
+        onProgress: (loaded) => {
+          const now = performance.now();
+          const total = base + Math.min(loaded, f.size);
+          if (now - t0 > 700) { speed = ((total - b0) / (now - t0)) * 1000; t0 = now; b0 = total; }
+          onProgress?.({ loaded: total, total: TOTAL_BYTES, file: f.path, index: i + 1, count: pending.length, speed });
+        },
+      });
+    } catch (err) {
+      if (err?.quota || err?.name === "QuotaExceededError" || /quota/i.test(String(err?.message))) {
+        const est = await navigator.storage?.estimate?.().catch(() => null);
+        throw Object.assign(new Error(
+          `El navegador no deja guardar más datos para esta web` +
+          (est?.quota ? ` (su límite es ${fmtBytes(est.quota)}; el modelo necesita ${fmtBytes(TOTAL_BYTES)})` : "") +
+          `. No es tu disco: es un límite del navegador. ${storageAdvice()}`), { quota: true });
+      }
+      throw err;
+    }
     base += f.size;
     onProgress?.({ loaded: base, total: TOTAL_BYTES, file: f.path, index: i + 1, count: pending.length, speed });
   }
   return { persisted };
+}
+
+/** ¿Por qué el navegador da tan poco espacio a esta web? Consejo según el navegador. */
+export function storageAdvice() {
+  const ua = navigator.userAgent;
+  if (navigator.brave) return "En Brave, desactiva los escudos (Shields) para esta web o usa Chrome o Edge.";
+  if (window.top !== window) return "La web está abierta dentro de otra página: ábrela directamente en una pestaña de Chrome o Edge.";
+  if (/Firefox\//.test(ua)) return "En Firefox, acepta el permiso de «almacenamiento persistente» cuando lo pida, o usa Chrome o Edge.";
+  if (/Safari\//.test(ua) && !/Chrome|Chromium|Edg\//.test(ua)) return "Safari limita mucho el espacio por web: usa Chrome o Edge.";
+  return "Suele pasar en ventanas de incógnito o privadas y en navegadores integrados en otras apps, que guardan los datos en memoria. " +
+    "Abre la web en una ventana normal de Chrome o Edge.";
 }
 
 /** Borra el modelo del navegador. */
