@@ -1,0 +1,365 @@
+// Modelos grandes en tu equipo, al estilo de chat-ai con Ollama / LM Studio:
+// la web detecta stable-diffusion.cpp (sd-server) en tu PC, descarga los modelos que falten
+// directamente en su carpeta (File System Access API) y le manda los trabajos.
+//
+//   FLUX.1 [dev]          GGUF Q8_0 (8 bits, el equivalente a FP8)
+//   FLUX.1 Kontext [dev]  GGUF Q8_0 (8 bits)
+//   Qwen-Image-Edit       GGUF Q4_K_M (4 bits, el equivalente a NF4)
+
+const HF = (repo, path) => `https://huggingface.co/${repo}/resolve/main/${path}`;
+
+// Archivos que descarga la web (carpeta models/ de stable-diffusion.cpp)
+const FILES = {
+  "flux-dev-q8": { rel: "diffusion_models/flux1-dev-q8_0.gguf", size: 12842640544, url: HF("leejet/FLUX.1-dev-gguf", "flux1-dev-q8_0.gguf") },
+  "kontext-q8": { rel: "diffusion_models/flux1-kontext-dev-Q8_0.gguf", size: 12714452256, url: HF("QuantStack/FLUX.1-Kontext-dev-GGUF", "flux1-kontext-dev-Q8_0.gguf") },
+  "clip-l": { rel: "text_encoders/clip_l.safetensors", size: 246144152, url: HF("comfyanonymous/flux_text_encoders", "clip_l.safetensors") },
+  "t5-fp8": { rel: "text_encoders/t5xxl_fp8_e4m3fn.safetensors", size: 4893934904, url: HF("comfyanonymous/flux_text_encoders", "t5xxl_fp8_e4m3fn.safetensors") },
+  "flux-vae": { rel: "vae/ae.safetensors", size: 335304388, url: HF("Comfy-Org/Lumina_Image_2.0_Repackaged", "split_files/vae/ae.safetensors") },
+  "qwen-edit-q4": { rel: "diffusion_models/Qwen_Image_Edit-Q4_K_M.gguf", size: 13065746976, url: HF("QuantStack/Qwen-Image-Edit-GGUF", "Qwen_Image_Edit-Q4_K_M.gguf") },
+  "qwen-vl-q4": { rel: "text_encoders/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf", size: 4683072512, url: HF("mradermacher/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf") },
+  "qwen-vl-mmproj": { rel: "text_encoders/Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf", size: 1354162912, url: HF("mradermacher/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf") },
+  "qwen-vae": { rel: "vae/qwen_image_vae.safetensors", size: 253806246, url: HF("Comfy-Org/Qwen-Image_ComfyUI", "split_files/vae/qwen_image_vae.safetensors") },
+};
+
+// Por cada modelo: receta de sd-server, y por cada pieza el archivo que descargamos y cómo
+// reconocer uno equivalente que ya tengas (otra cuantización, de ComfyUI, etc.).
+export const MODELS = {
+  "flux-dev": {
+    recipe: "flux1-dev",
+    slots: {
+      diffusion_model: { file: "flux-dev-q8", cat: "diffusion_models", match: (n) => /flux.?1.?dev|flux1-dev|flux-dev/i.test(n) && !/kontext|fill|canny|depth|redux|schnell/i.test(n) },
+      clip_l: { file: "clip-l", cat: "text_encoders", match: (n) => /clip.?l\b|clip_l/i.test(n) },
+      t5xxl: { file: "t5-fp8", cat: "text_encoders", match: (n) => /t5/i.test(n) },
+      vae: { file: "flux-vae", cat: "vae", match: (n) => /^(ae|flux.*vae|flux.*ae)\b|^ae\./i.test(n.split("/").pop()) },
+    },
+    defaults: { steps: 20, guidance: 3.5 },
+  },
+  "flux-kontext": {
+    recipe: "flux1-kontext",
+    slots: {
+      diffusion_model: { file: "kontext-q8", cat: "diffusion_models", match: (n) => /kontext/i.test(n) },
+      clip_l: { file: "clip-l", cat: "text_encoders", match: (n) => /clip.?l\b|clip_l/i.test(n) },
+      t5xxl: { file: "t5-fp8", cat: "text_encoders", match: (n) => /t5/i.test(n) },
+      vae: { file: "flux-vae", cat: "vae", match: (n) => /^(ae|flux.*vae|flux.*ae)\b|^ae\./i.test(n.split("/").pop()) },
+    },
+    defaults: { steps: 20, guidance: 2.5 },
+  },
+  "qwen-edit": {
+    recipe: "qwen-image-edit",
+    slots: {
+      diffusion_model: { file: "qwen-edit-q4", cat: "diffusion_models", match: (n) => /qwen.?image.?edit/i.test(n) },
+      llm: { file: "qwen-vl-q4", cat: "text_encoders", match: (n) => /qwen.?2\.?5.?vl/i.test(n) && !/mmproj/i.test(n) },
+      llm_vision: { file: "qwen-vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && /qwen/i.test(n) },
+      vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) },
+    },
+    defaults: { steps: 20, guidance: 4 },
+  },
+};
+
+const ORIGIN = location.origin;
+const DEFAULT_URL = "http://127.0.0.1:1234";
+const KEY_URL = "aiimg:sd-url";
+const RELEASES = "https://github.com/leejet/stable-diffusion.cpp/releases/latest";
+export const RELEASES_URL = RELEASES;
+
+export const getUrl = () => { try { return localStorage.getItem(KEY_URL) || DEFAULT_URL; } catch { return DEFAULT_URL; } };
+export const setUrl = (u) => { try { localStorage.setItem(KEY_URL, u.replace(/\/+$/, "")); } catch {} };
+
+export const totalSize = (id) => [...new Set(Object.values(MODELS[id].slots).map((s) => s.file))].reduce((a, f) => a + FILES[f].size, 0);
+
+// ---------------------------------------------------------------------------------------------
+// Detección del programa (sd-server)
+// ---------------------------------------------------------------------------------------------
+
+async function api(path, { method = "GET", body, timeout = 8000 } = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(getUrl() + path, {
+      method, signal: ctrl.signal,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data?.error?.message || data?.error || `HTTP ${res.status}`), { status: res.status, data });
+    return data;
+  } finally { clearTimeout(t); }
+}
+
+/** { state: 'ok' | 'blocked' | 'off', files: [...], status } */
+export async function detect() {
+  try {
+    const status = await api("/sdcpp/v1/models/status", { timeout: 2500 });
+    const list = await api("/sdcpp/v1/model-files", { timeout: 5000 }).catch(() => ({ files: [] }));
+    return { state: "ok", status, files: list.files || [] };
+  } catch (err) {
+    if (err.status) return { state: "error", message: err.message };
+    // ¿Responde pero sin permiso para esta web? (petición opaca: solo dice si hay algo escuchando)
+    try {
+      const ctrl = new AbortController();
+      setTimeout(() => ctrl.abort(), 2000);
+      await fetch(getUrl() + "/sdcpp/v1/models/status", { mode: "no-cors", signal: ctrl.signal });
+      return { state: "blocked" };
+    } catch { return { state: "off" }; }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Carpeta de stable-diffusion.cpp en tu PC
+// ---------------------------------------------------------------------------------------------
+
+const idb = () => new Promise((res, rej) => {
+  const r = indexedDB.open("ai-image-local-folders", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("h");
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+async function kv(mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const t = db.transaction("h", mode);
+    const q = fn(t.objectStore("h"));
+    t.oncomplete = () => res(q?.result);
+    t.onerror = () => rej(t.error);
+  });
+}
+
+export const canUseFolders = () => "showDirectoryPicker" in window;
+
+/** Carpeta guardada (sin pedir permiso). */
+export async function savedFolder() {
+  try { return (await kv("readonly", (s) => s.get("sdcpp"))) || null; } catch { return null; }
+}
+
+/** Permiso de lectura y escritura sobre la carpeta guardada. `ask` pide permiso (necesita un clic). */
+export async function folderAccess(ask = false) {
+  const h = await savedFolder();
+  if (!h) return null;
+  let p = await h.queryPermission?.({ mode: "readwrite" }) ?? "granted";
+  if (p !== "granted" && ask) p = await h.requestPermission({ mode: "readwrite" });
+  return p === "granted" ? h : null;
+}
+
+/** Elige la carpeta de stable-diffusion.cpp y la prepara (subcarpetas y arranque con permisos). */
+export async function pickFolder() {
+  const h = await showDirectoryPicker({ id: "sdcpp", mode: "readwrite" });
+  let hasServer = false;
+  for await (const [name] of h.entries()) if (/^(sd-server(\.exe)?|start-server\.(bat|sh))$/i.test(name)) hasServer = true;
+  await kv("readwrite", (s) => s.put(h, "sdcpp"));
+  await prepareFolder(h);
+  return { name: h.name, hasServer };
+}
+
+export async function forgetFolder() { try { await kv("readwrite", (s) => s.delete("sdcpp")); } catch {} }
+
+async function dirAt(root, parts, create = true) {
+  let d = root;
+  for (const p of parts) d = await d.getDirectoryHandle(p, { create });
+  return d;
+}
+
+/** Crea models/<categoría> y la configuración local del lanzador oficial (start-server.bat/.sh).
+ *  Si ya existe (quizá editada por ti), no se pisa: solo se añade lo que falta. */
+async function prepareFolder(root) {
+  for (const c of ["diffusion_models", "text_encoders", "vae"]) await dirAt(root, ["models", c]);
+  const args = serverArgs();
+  const note = `Creado por AI Image Local (${ORIGIN}): deja que la web use este motor.`;
+  await upsert(root, "start-server.local.bat", (old) =>
+    old == null ? `@echo off\r\nrem ${note}\r\nset "COMMANDLINE_ARGS=${args}"\r\n`
+      : old.includes(`--cors-origins ${ORIGIN}`) ? null
+      : old.replace(/\s*$/, "") + `\r\nrem ${note}\r\nset "COMMANDLINE_ARGS=%COMMANDLINE_ARGS% ${args}"\r\n`);
+  await upsert(root, "start-server.local.sh", (old) =>
+    old == null ? `# ${note}\nCOMMANDLINE_ARGS="${args}"\n`
+      : old.includes(`--cors-origins ${ORIGIN}`) ? null
+      : old.replace(/\s*$/, "") + `\n# ${note}\nCOMMANDLINE_ARGS="$COMMANDLINE_ARGS ${args}"\n`);
+}
+
+async function upsert(root, name, fn) {
+  let old = null;
+  try { old = await (await (await root.getFileHandle(name)).getFile()).text(); } catch {}
+  const text = fn(old);
+  if (text != null) await writeText(root, name, text);
+}
+
+async function writeText(root, name, text) {
+  const fh = await root.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(text);
+  await w.close();
+}
+
+export const serverArgs = () => `--cors-origins ${ORIGIN} --offload-to-cpu --diffusion-fa`;
+
+/** Qué archivos de un modelo están ya en la carpeta. */
+async function folderFiles(root, id) {
+  const out = {};
+  for (const [slot, s] of Object.entries(MODELS[id].slots)) {
+    const f = FILES[s.file];
+    const parts = ("models/" + f.rel).split("/");
+    let size = 0;
+    try { size = (await (await (await dirAt(root, parts.slice(0, -1), false)).getFileHandle(parts.at(-1))).getFile()).size; } catch {}
+    out[slot] = { ...f, have: Math.min(size, f.size), complete: size === f.size };
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Estado de cada modelo grande
+// ---------------------------------------------------------------------------------------------
+
+/** Para un modelo: qué archivo usar en cada pieza (de la lista del servidor o de la carpeta). */
+function pickFromServer(id, serverFiles) {
+  const sel = {};
+  for (const [slot, s] of Object.entries(MODELS[id].slots)) {
+    const ours = serverFiles.find((f) => f.id === FILES[s.file].rel || f.id.endsWith("/" + FILES[s.file].rel));
+    const alike = serverFiles.filter((f) => f.category === s.cat && s.match(f.name || f.id));
+    const f = ours || alike[0];
+    if (f) sel[slot] = f.id;
+  }
+  return sel;
+}
+
+/** Estado combinado: programa + carpeta + archivos. */
+export async function modelState(id, detected) {
+  const m = MODELS[id];
+  const total = totalSize(id);
+  const root = await folderAccess(false);
+  const folder = root ? await folderFiles(root, id) : null;
+  const server = detected?.state === "ok" ? pickFromServer(id, detected.files) : null;
+  const slots = Object.keys(m.slots);
+  const serverReady = !!server && slots.every((s) => server[s]);
+  let have = 0;
+  if (folder) {
+    const seen = new Set();
+    for (const f of Object.values(folder)) if (!seen.has(f.rel)) { seen.add(f.rel); have += f.have; }
+  }
+  const folderReady = !!folder && Object.values(folder).every((f) => f.complete);
+  return {
+    total, have, folder, server, serverReady, folderReady,
+    missing: serverReady || folderReady ? 0 : total - have,
+    hasFolder: !!(await savedFolder()), folderGranted: !!root,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Descarga a la carpeta (reanudable)
+// ---------------------------------------------------------------------------------------------
+
+export async function downloadModel(id, { onProgress, signal } = {}) {
+  const root = await folderAccess(true);
+  if (!root) throw new Error("Necesito permiso para escribir en la carpeta de stable-diffusion.cpp.");
+  await prepareFolder(root);
+  const files = await folderFiles(root, id);
+  const list = [...new Map(Object.values(files).map((f) => [f.rel, f])).values()];
+  const total = list.reduce((a, f) => a + f.size, 0);
+  let base = list.reduce((a, f) => a + (f.complete ? f.size : 0), 0);
+  let t0 = performance.now(), b0 = base, speed = 0;
+  for (const f of list) {
+    if (f.complete) continue;
+    if (signal?.aborted) throw Object.assign(new Error("Descarga en pausa"), { name: "AbortError" });
+    const parts = ("models/" + f.rel).split("/");
+    const dir = await dirAt(root, parts.slice(0, -1));
+    const fh = await dir.getFileHandle(parts.at(-1), { create: true });
+    let start = (await fh.getFile()).size;
+    if (start > f.size) start = 0;
+    const res = await fetch(f.url, { signal, headers: start ? { Range: `bytes=${start}-` } : undefined });
+    if (res.status === 401 || res.status === 403)
+      throw new Error(`Hugging Face no deja descargar ${f.rel.split("/").pop()} sin cuenta. Descárgalo desde ${f.url} y ponlo en models/${f.rel}.`);
+    if (!res.ok) throw new Error(`Error ${res.status} al descargar ${f.rel.split("/").pop()}`);
+    if (start && res.status !== 206) start = 0;
+    const w = await fh.createWritable({ keepExistingData: start > 0 });
+    if (start) await w.seek(start);
+    let loaded = start;
+    const reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await w.write(value);
+        loaded += value.byteLength;
+        const now = performance.now(), cur = base + loaded;
+        if (now - t0 > 800) { speed = ((cur - b0) / (now - t0)) * 1000; t0 = now; b0 = cur; }
+        onProgress?.({ loaded: cur, total, file: f.rel.split("/").pop(), speed });
+      }
+    } finally {
+      await w.close().catch(() => {}); // guarda lo descargado aunque se corte: se reanuda luego
+    }
+    if (loaded < f.size) throw new Error(`La descarga de ${f.rel.split("/").pop()} se cortó. Pulsa «Continuar» para reanudarla.`);
+    base += f.size;
+  }
+  try { await api("/sdcpp/v1/models/refresh", { method: "POST", timeout: 15000 }); } catch {}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Generar y editar
+// ---------------------------------------------------------------------------------------------
+
+const toDataUrl = (blob) => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(r.result);
+  r.onerror = () => rej(r.error);
+  r.readAsDataURL(blob);
+});
+
+const STAGES = {
+  queued: "En cola…", waiting: "Esperando al motor…", preparing: "Cargando el modelo en tu equipo… (la primera vez tarda)",
+  conditioning: "Procesando el prompt…", sampling: "Generando", vae_encode: "Analizando la imagen…",
+  vae_decode: "Decodificando la imagen…", encoding: "Guardando la imagen…", upscaling: "Ampliando…",
+};
+
+export async function run(id, { prompt, negative, width, height, steps, seed, guidance, reference, signal, onEvent, detected }) {
+  const m = MODELS[id];
+  const files = detected?.files || (await detect()).files || [];
+  const models = pickFromServer(id, files);
+  const missing = Object.keys(m.slots).filter((s) => !models[s]);
+  if (missing.length) throw new Error(`stable-diffusion.cpp no encuentra todos los archivos del modelo (falta: ${missing.join(", ")}). Descárgalos desde la web o pulsa «Actualizar».`);
+
+  let recipe = m.recipe;
+  if (id === "qwen-edit") {
+    const n = models.diffusion_model;
+    if (/2511/.test(n)) recipe = "qwen-image-edit-2511";
+    else if (/2509/.test(n)) recipe = "qwen-image-edit-2509";
+  }
+
+  const body = {
+    prompt,
+    negative_prompt: negative || "",
+    width, height,
+    seed,
+    ref_images: reference ? [await toDataUrl(reference)] : [],
+    sample_params: { sample_steps: steps, guidance: id === "qwen-edit" ? { txt_cfg: guidance } : { distilled_guidance: guidance } },
+    model: { recipe, models },
+    output_format: "png",
+  };
+  onEvent?.({ text: "Enviando el trabajo a stable-diffusion.cpp…", fraction: null });
+  const job = await api("/sdcpp/v1/img_gen", { method: "POST", body, timeout: 60000 });
+  const jobId = job.id;
+  const cancel = () => api(`/sdcpp/v1/jobs/${jobId}/cancel`, { method: "POST" }).catch(() => {});
+  signal?.addEventListener("abort", cancel, { once: true });
+
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 700));
+    let j;
+    try { j = await api(`/sdcpp/v1/jobs/${jobId}`, { timeout: 15000 }); }
+    catch (e) { if (signal?.aborted) throw abort(); continue; }
+    if (j.status === "completed") {
+      const b64 = j.result?.images?.[0]?.b64_json;
+      if (!b64) throw new Error("El motor terminó sin devolver imagen.");
+      const blob = await (await fetch("data:image/png;base64," + b64)).blob();
+      const bmp = await createImageBitmap(blob);
+      const out = { blob, width: bmp.width, height: bmp.height, seed, steps };
+      bmp.close();
+      return out;
+    }
+    if (j.status === "failed") throw new Error(j.error?.message || "El motor no pudo generar la imagen.");
+    if (j.status === "cancelled") throw abort();
+    const p = j.progress || {};
+    let text = STAGES[p.stage] || p.stage || "Trabajando…";
+    let fraction = null;
+    if (p.stage === "sampling" && p.total) { text = `Generando · paso ${p.completed} de ${p.total}`; fraction = p.completed / p.total; }
+    if (j.status === "queued" && j.queue_position > 0) text = `En cola (posición ${j.queue_position})`;
+    onEvent?.({ text, fraction, stage: p.stage });
+  }
+}
+
+const abort = () => Object.assign(new Error("Cancelado"), { name: "AbortError" });

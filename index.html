@@ -6,6 +6,7 @@
   <title>AI Image Local: genera y edita imágenes en tu navegador</title>
   <meta name="description" content="Genera y edita imágenes con FLUX.2 Klein 4B ejecutándose en tu navegador con WebGPU. Sin servidores ni instalación.">
   <!-- Activa el aislamiento entre orígenes en GitHub Pages: permite usar varios hilos de CPU -->
+  <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
   <link rel="stylesheet" href="assets/styles.css">
@@ -27,7 +28,12 @@
   <main class="layout">
     <!-- ============ Panel de control ============ -->
     <form class="panel controls" id="form" autocomplete="off">
-      <!-- Modelo -->
+      <section class="block">
+        <h2 class="label">Modelo</h2>
+        <div class="models" id="models" role="radiogroup" aria-label="Modelo"></div>
+      </section>
+
+      <!-- Klein: en el navegador -->
       <section class="model-card" id="modelCard">
         <div class="model-head">
           <div>
@@ -48,6 +54,27 @@
         <div class="model-actions">
           <button type="button" class="ghost" id="dlBtn" hidden>Descargar modelo</button>
           <button type="button" class="link" id="delModel" hidden>Borrar del navegador</button>
+        </div>
+      </section>
+
+      <!-- Modelos grandes: en tu equipo -->
+      <section class="model-card" id="localCard" hidden>
+        <div class="model-head">
+          <div>
+            <div class="model-name" id="lcName">FLUX.1 [dev]</div>
+            <div class="model-sub">Se ejecuta en tu equipo con stable-diffusion.cpp</div>
+          </div>
+          <span class="model-quant" id="lcQuant">Q8</span>
+        </div>
+        <div class="model-status"><span class="dot" id="lcEngineDot"></span><span id="lcEngine">Buscando stable-diffusion.cpp…</span></div>
+        <div class="model-status"><span class="dot" id="lcFilesDot"></span><span id="lcFiles">Comprobando archivos…</span></div>
+        <div class="dl" id="lcDlBox" hidden>
+          <div class="bar"><div id="lcDlBar"></div></div>
+          <div class="dl-meta"><span id="lcDlText"></span><span id="lcDlSpeed"></span></div>
+        </div>
+        <div class="model-actions">
+          <button type="button" class="ghost" id="lcDlBtn" hidden>Descargar</button>
+          <button type="button" class="link" id="lcSetup">Configurar</button>
         </div>
       </section>
 
@@ -72,7 +99,7 @@
             </div>
           </div>
         </label>
-        <p class="hint-left">El modelo usa el recorte cuadrado central de la imagen.</p>
+        <p class="hint-left" id="cropHint">Klein usa el recorte cuadrado central de la imagen.</p>
       </section>
 
       <section class="block">
@@ -88,14 +115,19 @@
 
       <details class="block advanced" id="advanced">
         <summary>Ajustes avanzados</summary>
-        <div class="field">
+        <div class="field" id="sizeField">
           <label class="label" for="size">Tamaño</label>
           <select id="size"></select>
         </div>
         <div class="field">
           <div class="row-between"><label class="label" for="steps">Pasos</label><output id="stepsOut"></output></div>
           <input id="steps" type="range" min="1" max="8" step="1" value="4">
-          <span class="hint-left">4 es el equilibrio recomendado. Más pasos = algo más nítido y más lento.</span>
+          <span class="hint-left" id="stepsHint">4 es el equilibrio recomendado. Más pasos = algo más nítido y más lento.</span>
+        </div>
+        <div class="field" id="guidanceField" hidden>
+          <div class="row-between"><label class="label" for="guidance">Guía</label><output id="guidanceOut"></output></div>
+          <input id="guidance" type="range" min="1" max="10" step="0.1" value="3.5">
+          <span class="hint-left" id="guidanceHint">Cuánto se ciñe al prompt. Usa el valor recomendado salvo que quieras experimentar.</span>
         </div>
         <div class="field">
           <label class="label" for="seed">Semilla</label>
@@ -137,6 +169,19 @@
             <li><span>3</span><div><strong>Genera.</strong> La primera vez tarda algo más, porque sube el modelo a la GPU.</div></li>
           </ol>
           <button type="button" class="primary" id="needDl">Descargar modelo</button>
+        </div>
+
+        <!-- Modelos grandes sin preparar -->
+        <div class="setup" id="needLocal" hidden>
+          <h1>Modelos grandes en tu equipo</h1>
+          <p>FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit son demasiado grandes para una pestaña del navegador. Igual que chat-ai con Ollama, la web los ejecuta con <strong>stable-diffusion.cpp</strong>, un programa gratuito que los mueve en tu GPU. Tú lo manejas todo desde aquí:</p>
+          <ol class="steps">
+            <li><span>1</span><div><strong>Descarga stable-diffusion.cpp</strong> y conecta su carpeta. La web la deja configurada.</div></li>
+            <li><span>2</span><div><strong>La web descarga el modelo</strong> en esa carpeta. Si ya lo tienes, lo detecta.</div></li>
+            <li><span>3</span><div><strong>Abre el motor</strong> (<code class="inline">start-server.bat</code>). La web lo detecta sola y genera con él.</div></li>
+          </ol>
+          <p class="muted">Necesitas una GPU con 8 GB de VRAM o más (mejor 12–16 GB) y unos 32 GB de RAM.</p>
+          <button type="button" class="primary" id="needLocalBtn">Configurar</button>
         </div>
 
         <!-- Vacío -->
@@ -188,6 +233,29 @@
       <div class="history" id="history"></div>
     </section>
   </main>
+
+  <dialog id="localDlg">
+    <form method="dialog" class="dialog wide">
+      <h2>Modelos grandes en tu equipo</h2>
+      <p class="muted">FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit son demasiado grandes para una pestaña. Igual que chat-ai usa Ollama, esta web usa <strong>stable-diffusion.cpp</strong>: un programa gratuito que los ejecuta en tu GPU. Tú lo manejas todo desde aquí.</p>
+      <ol class="steps compact">
+        <li><span>1</span><div><strong>Descarga stable-diffusion.cpp</strong> desde <a href="https://github.com/leejet/stable-diffusion.cpp/releases/latest" target="_blank" rel="noopener">sus versiones en GitHub</a> y descomprímelo en una carpeta.
+          <small>Windows con NVIDIA: el zip que acaba en <code class="inline">win-cuda12-x64.zip</code> y también <code class="inline">cudart-sd-bin-win-cu12-x64.zip</code>, en la misma carpeta. Windows con AMD o Intel: <code class="inline">win-vulkan-x64.zip</code>. Linux y Mac: el zip de tu sistema.</small></div></li>
+        <li><span>2</span><div><strong>Conecta esa carpeta</strong> para que la web pueda poner ahí los modelos y dejar el motor configurado.
+          <div class="row-actions"><button type="button" class="ghost" id="pickFolder">Elegir carpeta</button><span class="muted" id="folderState"></span></div></div></li>
+        <li><span>3</span><div><strong>Arranca el motor</strong> con <code class="inline">start-server.bat</code> (doble clic) o <code class="inline">./start-server.sh</code>, y deja la ventana abierta. La web lo detecta sola.
+          <small id="manualArgs" hidden>Tu navegador no deja conectar carpetas. Arráncalo con: <code id="manualCmd"></code></small></div></li>
+      </ol>
+      <label class="label" for="sdUrl">Dirección del motor</label>
+      <div class="seed-row"><input id="sdUrl" type="url" placeholder="http://127.0.0.1:1234"><button type="button" class="ghost" id="sdUrlSave">Guardar</button></div>
+      <div class="status-box" id="lcStatusBox">Buscando…</div>
+      <div class="dialog-actions">
+        <button type="button" class="link" id="forgetFolder">Olvidar carpeta</button>
+        <span class="spacer"></span>
+        <button value="cancel" class="primary">Listo</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="confirm">
     <form method="dialog" class="dialog small">

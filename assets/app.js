@@ -1,7 +1,12 @@
-/* AI Image Local: interfaz. Todo se ejecuta en el navegador (ver engine.js).
- * El historial se guarda en IndexedDB; el modelo, en el almacenamiento privado (OPFS). */
+/* AI Image Local: interfaz.
+ * Dos motores, como chat-ai:
+ *  - En el navegador: FLUX.2 Klein 4B con WebGPU (engine.js).
+ *  - En tu equipo: FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit con stable-diffusion.cpp (local.js),
+ *    que la web detecta sola y al que descarga los modelos en su carpeta.
+ * El historial se guarda en IndexedDB. */
 const DEMO = new URLSearchParams(location.search).has("demo");
 const E = await import(DEMO ? "./engine-demo.js" : "./engine.js");
+const L = await import("./local.js");
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,6 +47,18 @@ const db = {
 };
 
 // ---------------------------------------------------------------- datos
+const MODELS = [
+  { id: "klein", name: "FLUX.2 Klein 4B", short: "Klein", engine: "browser", quant: "INT8", modes: ["generate", "edit"],
+    desc: "Rápido y sin instalar nada: se ejecuta dentro del navegador.", steps: [1, 8, 4] },
+  { id: "flux-dev", name: "FLUX.1 [dev]", short: "FLUX dev", engine: "local", quant: "Q8 · 8 bits", modes: ["generate"],
+    desc: "Máxima calidad creando imágenes desde texto.", steps: [8, 50, 20], guidance: [1, 8, 3.5] },
+  { id: "flux-kontext", name: "FLUX.1 Kontext [dev]", short: "Kontext", engine: "local", quant: "Q8 · 8 bits", modes: ["edit", "generate"],
+    desc: "Edita con instrucciones manteniendo personajes y estilo.", steps: [8, 50, 20], guidance: [1, 8, 2.5] },
+  { id: "qwen-edit", name: "Qwen-Image-Edit", short: "Qwen Edit", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
+    desc: "Edición precisa; muy bueno cambiando texto dentro de la imagen.", steps: [8, 50, 20], guidance: [1, 8, 4] },
+];
+const modelById = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
+
 const EXAMPLES = {
   generate: [
     "Retrato de una anciana pescadora, luz de ventana, fotografía de 35 mm",
@@ -61,14 +78,18 @@ const SIZES = [
   [512, 512, "Cuadrado"], [768, 768, "Cuadrado"], [1024, 1024, "Cuadrado"],
   [768, 1024, "Retrato 3:4"], [1024, 768, "Paisaje 4:3"],
   [576, 1024, "Vertical 9:16"], [1024, 576, "Panorámico 16:9"],
+  [1280, 1280, "Grande"], [1024, 1536, "Retrato grande 2:3"], [1536, 1024, "Paisaje grande 3:2"],
 ];
 
 const state = {
   support: null,
-  model: null,               // resultado de scanModel()
-  downloading: null,         // AbortController
+  model: null,               // estado de Klein (scanModel)
+  modelId: store.get("modelId", "klein"),
+  downloading: null,         // { ctrl, id }
   mode: store.get("mode", "generate"),
-  input: null,               // { blob, url, name, w, h }
+  detected: { state: "off", files: [] },
+  local: {},                 // modelState() por modelo grande
+  input: null,
   job: null,
   current: null,
   history: [],
@@ -76,12 +97,15 @@ const state = {
   resultUrl: null,
   beforeUrl: null,
 };
+const cur = () => modelById(state.modelId);
+const isLocal = () => cur().engine === "local";
 
 // ---------------------------------------------------------------- arranque
 async function init() {
+  if (!MODELS.some((m) => m.id === state.modelId)) state.modelId = "klein";
   bind();
-  applyMode();
-  $("stepsOut").textContent = $("steps").value = store.get("steps", 4);
+  renderModels();
+  applyModel();
   const canTranslate = "Translator" in self;
   $("translateRow").hidden = !canTranslate;
   $("translateHint").hidden = canTranslate;
@@ -93,25 +117,21 @@ async function init() {
   fillSizes();
   await refreshModel();
   refreshView();
+  pollLocal();
 }
 
 function renderSupport() {
   const s = state.support;
   $("gpuDot").className = "dot " + (s.webgpu && !s.reason ? "ok" : "bad");
-  if (s.webgpu) {
-    $("gpuText").textContent = `WebGPU · ${s.adapter}` + (s.threads > 1 ? ` · ${s.threads} hilos` : "");
-    $("gpuPill").title = `shader-f16: ${s.f16 ? "sí" : "no"} · tamaño máximo ${Math.floor(Math.sqrt(s.maxArea))}² px · ` +
-      (s.threads > 1 ? "multihilo activo" : "un solo hilo de CPU");
-  } else {
-    $("gpuText").textContent = "Sin WebGPU";
-  }
+  $("gpuText").textContent = s.webgpu ? `WebGPU · ${s.adapter}` + (s.threads > 1 ? ` · ${s.threads} hilos` : "") : "Sin WebGPU";
+  if (s.webgpu) $("gpuPill").title = `Tamaño máximo en el navegador: ${Math.floor(Math.sqrt(s.maxArea))}² px`;
   $("modelQuant").textContent = s.mobile ? "INT4" : "INT8";
   if (s.reason) {
     const msgs = {
-      nowebgpu: ["Tu navegador no tiene WebGPU", "Este modelo necesita WebGPU para usar tu tarjeta gráfica desde la web."],
-      noadapter: ["No se ha podido acceder a la GPU", "El navegador tiene WebGPU, pero no ha dado acceso a una GPU (puede estar bloqueada o ser solo por software)."],
-      smallgpu: ["Tu GPU no admite el tamaño mínimo", "Los límites de memoria de WebGPU en este equipo son demasiado pequeños para el modelo."],
-      noopfs: ["Tu navegador no puede guardar el modelo", "Hace falta el almacenamiento privado de archivos (OPFS) para conservar los 5 GB del modelo."],
+      nowebgpu: ["Tu navegador no tiene WebGPU", "Klein necesita WebGPU. Puedes usar los modelos grandes de tu equipo, o abrir la web en Chrome o Edge."],
+      noadapter: ["No se ha podido acceder a la GPU", "El navegador tiene WebGPU, pero no ha dado acceso a una GPU. Puedes usar los modelos grandes de tu equipo."],
+      smallgpu: ["Tu GPU no admite el tamaño mínimo", "Los límites de WebGPU en este equipo son demasiado pequeños para Klein."],
+      noopfs: ["Tu navegador no puede guardar el modelo", "Hace falta el almacenamiento privado de archivos (OPFS)."],
     };
     const [t, p] = msgs[s.reason];
     $("unsTitle").textContent = t;
@@ -121,89 +141,173 @@ function renderSupport() {
 
 function fillSizes() {
   const sel = $("size");
-  const max = state.support?.maxArea || 1024 * 1024;
+  const prev = sel.value || store.get("size", state.support?.mobile ? "512x512" : "768x768");
+  const max = isLocal() ? 1536 * 1536 : state.support?.maxArea || 1024 * 1024;
   sel.innerHTML = "";
   for (const [w, h, label] of SIZES) {
-    if (w * h > max) continue;
+    if (w * h > max || (!isLocal() && Math.max(w, h) > 1024)) continue;
     const o = document.createElement("option");
     o.value = `${w}x${h}`;
-    o.textContent = `${label} · ${w}×${h}${w * h >= 1024 * 1024 ? " (más lento)" : ""}`;
+    o.textContent = `${label} · ${w}×${h}`;
     sel.appendChild(o);
   }
   if (!sel.options.length) {
     const side = Math.max(256, Math.floor(Math.sqrt(max) / 16) * 16);
     sel.innerHTML = `<option value="${side}x${side}">Cuadrado · ${side}×${side}</option>`;
   }
-  sel.value = store.get("size", state.support?.mobile ? "512x512" : "768x768");
-  if (!sel.value) sel.selectedIndex = Math.min(1, sel.options.length - 1);
+  sel.value = prev;
+  if (!sel.value) sel.value = isLocal() ? "1024x1024" : "768x768";
+  if (!sel.value) sel.selectedIndex = 0;
 }
 
-// ---------------------------------------------------------------- modelo: detección y descarga
+// ---------------------------------------------------------------- lista de modelos
+function modelBadge(m) {
+  if (m.engine === "browser") {
+    const st = state.model?.status;
+    if (state.support?.reason) return ["bad", "No compatible con este navegador"];
+    if (state.downloading?.id === "klein") return ["busy", "Descargando…"];
+    return st === "ready" ? ["ok", "Descargado"] : st === "partial" ? ["busy", "Descarga a medias"] : ["bad", `Sin descargar · ${E.fmtBytes(E.TOTAL_BYTES)}`];
+  }
+  const ls = state.local[m.id];
+  const d = state.detected.state;
+  if (state.downloading?.id === m.id) return ["busy", "Descargando…"];
+  if (d === "ok" && ls?.serverReady) return ["ok", "Listo en tu equipo"];
+  if (ls?.folderReady) return ["busy", d === "ok" ? "Descargado · pulsa Actualizar" : "Descargado · arranca el motor"];
+  if (d === "blocked") return ["bad", "El motor bloquea esta web"];
+  if (ls && ls.have > 0) return ["busy", `Descarga a medias · ${E.fmtBytes(ls.have)} de ${E.fmtBytes(ls.total)}`];
+  return ["bad", `Sin descargar · ${E.fmtBytes(L.totalSize(m.id))}`];
+}
+
+function renderModels() {
+  const wrap = $("models");
+  // Se crean una vez y luego solo se actualizan, para no perder clics mientras se refresca el estado
+  if (wrap.children.length !== MODELS.length) {
+    wrap.innerHTML = "";
+    for (const m of MODELS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "model";
+      b.dataset.id = m.id;
+      b.setAttribute("role", "radio");
+      const tags = [m.modes.includes("generate") ? "Generar" : "", m.modes.includes("edit") ? "Editar" : ""].filter(Boolean);
+      b.innerHTML =
+        `<span class="model-name">${m.name}</span>` +
+        `<span class="badge ${m.engine}">${m.engine === "browser" ? "Navegador" : "Tu equipo"}</span>` +
+        `<span class="model-desc">${m.desc}</span>` +
+        `<span class="model-tags">${tags.map((t) => `<span class="pill">${t}</span>`).join("")}<span class="pill">${m.quant}</span></span>` +
+        `<span class="model-state"><span class="dot"></span><span class="st"></span></span>`;
+      b.addEventListener("click", () => selectModel(m.id));
+      wrap.appendChild(b);
+    }
+  }
+  for (const b of wrap.children) {
+    const m = modelById(b.dataset.id);
+    const [dot, text] = modelBadge(m);
+    b.setAttribute("aria-checked", String(m.id === state.modelId));
+    b.querySelector(".model-state .dot").className = "dot " + dot;
+    b.querySelector(".model-state .st").textContent = text;
+  }
+}
+
+function selectModel(id) {
+  if (state.job) return;
+  state.modelId = id;
+  store.set("modelId", id);
+  renderModels();
+  applyModel();
+  refreshView();
+  if (isLocal()) pollLocal(true);
+}
+
+function applyModel() {
+  const m = cur();
+  $("modelCard").hidden = m.engine !== "browser";
+  $("localCard").hidden = m.engine !== "local";
+  if (!m.modes.includes(state.mode)) state.mode = m.modes[0];
+  $("tabGen").disabled = !m.modes.includes("generate");
+  $("tabEdit").disabled = !m.modes.includes("edit");
+  $("tabGen").title = $("tabGen").disabled ? `${m.name} solo edita imágenes` : "";
+  $("tabEdit").title = $("tabEdit").disabled ? `${m.name} solo crea imágenes desde texto` : "";
+  const [smin, smax, sdef] = m.steps;
+  const steps = $("steps");
+  steps.min = smin; steps.max = smax;
+  steps.value = store.get("steps:" + m.id, sdef);
+  $("stepsOut").textContent = steps.value;
+  $("stepsHint").textContent = m.engine === "browser"
+    ? "4 es el equilibrio recomendado. Más pasos = algo más nítido y más lento."
+    : `${sdef} es lo recomendado para este modelo. Menos pasos = más rápido, pero peor.`;
+  $("guidanceField").hidden = !m.guidance;
+  if (m.guidance) {
+    const g = $("guidance");
+    g.min = m.guidance[0]; g.max = m.guidance[1];
+    g.value = store.get("guidance:" + m.id, m.guidance[2]);
+    $("guidanceOut").textContent = Number(g.value).toFixed(1);
+  }
+  if (state.support) fillSizes();
+  if (m.engine === "local") renderLocal();
+  applyMode();
+}
+
+// ---------------------------------------------------------------- Klein: detección y descarga
 async function refreshModel() {
   try { state.model = await E.scanModel(); }
   catch { state.model = { status: "missing", bytes: 0, total: E.TOTAL_BYTES }; }
   renderModel();
+  renderModels();
 }
 
 function renderModel(progress) {
   const m = state.model || { status: "missing", bytes: 0, total: E.TOTAL_BYTES };
   const st = $("modelStatus"), btn = $("dlBtn");
-  const dling = !!state.downloading;
+  const dling = state.downloading?.id === "klein";
   $("modelDot").className = "dot " + (m.status === "ready" ? "ok" : dling || m.status === "partial" ? "busy" : "bad");
   $("needSize").textContent = E.fmtBytes(m.total);
-
   if (dling) {
     const p = progress || { loaded: m.bytes, total: m.total };
     st.textContent = "Descargando el modelo…";
-    $("dlBox").hidden = false;
-    $("dlBar").style.width = `${(p.loaded / p.total) * 100}%`;
-    $("dlText").textContent = `${E.fmtBytes(p.loaded)} de ${E.fmtBytes(p.total)} · ${Math.floor((p.loaded / p.total) * 100)}%`;
-    $("dlSpeed").textContent = p.speed > 0 ? `${E.fmtBytes(p.speed)}/s · ${fmtTime((p.total - p.loaded) / p.speed)}` : "";
-    btn.hidden = false;
-    btn.textContent = "Pausar";
+    showDl("dl", p);
+    btn.hidden = false; btn.textContent = "Pausar";
     $("delModel").hidden = true;
   } else if (m.status === "ready") {
     st.textContent = `Descargado · ${E.fmtBytes(m.total)} en este navegador`;
-    $("dlBox").hidden = true;
-    btn.hidden = true;
-    $("delModel").hidden = false;
+    $("dlBox").hidden = true; btn.hidden = true; $("delModel").hidden = false;
   } else if (m.status === "partial") {
     st.textContent = `Descarga a medias · ${E.fmtBytes(m.bytes)} de ${E.fmtBytes(m.total)}`;
-    $("dlBox").hidden = false;
-    $("dlBar").style.width = `${(m.bytes / m.total) * 100}%`;
-    $("dlText").textContent = "Continúa desde donde se quedó";
-    $("dlSpeed").textContent = "";
-    btn.hidden = false;
-    btn.textContent = "Continuar descarga";
-    $("delModel").hidden = false;
+    showDl("dl", { loaded: m.bytes, total: m.total }, "Continúa desde donde se quedó");
+    btn.hidden = false; btn.textContent = "Continuar descarga"; $("delModel").hidden = false;
   } else {
     st.textContent = `No descargado · ${E.fmtBytes(m.total)}`;
-    $("dlBox").hidden = true;
-    btn.hidden = false;
-    btn.textContent = `Descargar modelo (${E.fmtBytes(m.total)})`;
-    $("delModel").hidden = true;
+    $("dlBox").hidden = true; btn.hidden = false;
+    btn.textContent = `Descargar modelo (${E.fmtBytes(m.total)})`; $("delModel").hidden = true;
   }
-  // Aviso si el navegador da poco espacio a esta web (incógnito, Brave, Safari…)
   const warn = $("modelWarn");
   if (m.lowQuota && m.status !== "ready" && !dling && E.storageAdvice) {
     warn.textContent = `Este navegador solo deja guardar ${E.fmtBytes(Math.max(0, m.quota - (m.usage || 0)))} para esta web, ` +
       `y el modelo necesita ${E.fmtBytes(m.total)}. No depende de tu disco. ${E.storageAdvice()}`;
     warn.hidden = false;
   } else warn.hidden = true;
-  btn.disabled = !!state.support?.reason || !!state.job;
+  btn.disabled = !!state.support?.reason || !!state.job || (!!state.downloading && !dling);
   $("needDl").textContent = dling ? "Descargando…" : m.status === "partial" ? "Continuar descarga" : `Descargar modelo (${E.fmtBytes(m.total)})`;
   $("needDl").disabled = btn.disabled || dling;
   updateRunState();
 }
 
-/** Descarga el modelo. Devuelve true si terminó. */
-async function download() {
+function showDl(prefix, p, note) {
+  const box = $(prefix === "dl" ? "dlBox" : "lcDlBox");
+  box.hidden = false;
+  $(prefix === "dl" ? "dlBar" : "lcDlBar").style.width = `${Math.min(100, (p.loaded / p.total) * 100)}%`;
+  $(prefix === "dl" ? "dlText" : "lcDlText").textContent = note ||
+    `${E.fmtBytes(p.loaded)} de ${E.fmtBytes(p.total)} · ${Math.floor((p.loaded / p.total) * 100)}%` + (p.file ? ` · ${p.file}` : "");
+  $(prefix === "dl" ? "dlSpeed" : "lcDlSpeed").textContent =
+    !note && p.speed > 0 ? `${E.fmtBytes(p.speed)}/s · ${fmtTime((p.total - p.loaded) / p.speed)}` : "";
+}
+
+async function downloadKlein() {
   if (state.downloading) return false;
   showError("");
   const ctrl = new AbortController();
-  state.downloading = ctrl;
-  renderModel();
-  refreshView();
+  state.downloading = { ctrl, id: "klein" };
+  renderModel(); renderModels(); refreshView();
   try {
     const { persisted } = await E.downloadModel({ signal: ctrl.signal, onProgress: (p) => renderModel(p) });
     state.downloading = null;
@@ -217,14 +321,7 @@ async function download() {
     else showError("No se pudo descargar el modelo: " + (err.message || err) +
       (err.quota ? "" : " Comprueba tu conexión y vuelve a intentarlo: la descarga continúa donde se quedó."));
     return false;
-  } finally {
-    refreshView();
-  }
-}
-
-function toggleDownload() {
-  if (state.downloading) state.downloading.abort();
-  else download();
+  } finally { refreshView(); }
 }
 
 async function removeModel() {
@@ -237,8 +334,150 @@ async function removeModel() {
   toast("Modelo borrado del navegador.");
 }
 
+// ---------------------------------------------------------------- tu equipo: detección, carpeta y descarga
+let pollTimer = null;
+async function pollLocal(now = false) {
+  clearTimeout(pollTimer);
+  if (!now && document.hidden) { pollTimer = setTimeout(pollLocal, 15000); return; }
+  if (!DEMO) state.detected = await L.detect();
+  for (const m of MODELS.filter((m) => m.engine === "local")) {
+    try { state.local[m.id] = await L.modelState(m.id, state.detected); } catch {}
+  }
+  renderModels();
+  if (isLocal()) renderLocal();
+  renderLocalDialog();
+  const next = isLocal() || $("localDlg").open ? (state.detected.state === "ok" ? 15000 : 4000) : 30000;
+  pollTimer = setTimeout(pollLocal, next);
+}
+
+function renderLocal(progress) {
+  const m = cur();
+  if (m.engine !== "local") return;
+  const ls = state.local[m.id];
+  const d = state.detected;
+  $("lcName").textContent = m.name;
+  $("lcQuant").textContent = m.quant;
+  const eng = $("lcEngine"), edot = $("lcEngineDot");
+  if (d.state === "ok") { edot.className = "dot ok"; eng.textContent = "stable-diffusion.cpp conectado"; }
+  else if (d.state === "blocked") { edot.className = "dot bad"; eng.textContent = "stable-diffusion.cpp está abierto, pero no deja entrar a esta web"; }
+  else if (d.state === "error") { edot.className = "dot bad"; eng.textContent = "stable-diffusion.cpp responde con error: " + d.message; }
+  else { edot.className = "dot bad"; eng.textContent = "No encuentro stable-diffusion.cpp (cerrado o sin permiso para esta web)"; }
+
+  const files = $("lcFiles"), fdot = $("lcFilesDot"), btn = $("lcDlBtn");
+  const dling = state.downloading?.id === m.id;
+  btn.hidden = true;
+  $("lcDlBox").hidden = true;
+  if (dling) {
+    fdot.className = "dot busy";
+    files.textContent = "Descargando el modelo en tu carpeta…";
+    showDl("lc", progress || { loaded: ls?.have || 0, total: ls?.total || L.totalSize(m.id) });
+    btn.hidden = false; btn.textContent = "Pausar";
+  } else if (ls?.serverReady) {
+    fdot.className = "dot ok";
+    files.textContent = "Modelo listo";
+  } else if (ls?.folderReady) {
+    fdot.className = "dot busy";
+    files.textContent = d.state === "ok" ? "Descargado, pero el motor aún no lo ve" : "Descargado en tu carpeta";
+    if (d.state === "ok") { btn.hidden = false; btn.textContent = "Actualizar lista del motor"; }
+  } else if (!ls?.hasFolder) {
+    fdot.className = "dot bad";
+    files.textContent = `Faltan los archivos (${E.fmtBytes(L.totalSize(m.id))}). Conecta la carpeta del motor para descargarlos.`;
+    btn.hidden = false; btn.textContent = "Configurar y descargar";
+  } else {
+    fdot.className = "dot " + (ls.have > 0 ? "busy" : "bad");
+    files.textContent = ls.have > 0
+      ? `Descarga a medias · ${E.fmtBytes(ls.have)} de ${E.fmtBytes(ls.total)}`
+      : `Sin descargar · ${E.fmtBytes(ls.total)}`;
+    if (ls.have > 0) showDl("lc", { loaded: ls.have, total: ls.total }, "Continúa desde donde se quedó");
+    btn.hidden = false;
+    btn.textContent = !ls.folderGranted ? "Dar permiso y descargar" : ls.have > 0 ? "Continuar descarga" : `Descargar (${E.fmtBytes(ls.missing)})`;
+  }
+  btn.disabled = !!state.job || (!!state.downloading && !dling);
+  $("needLocalBtn").textContent = ls?.hasFolder && !ls.folderReady && !btn.hidden ? btn.textContent : "Configurar";
+  updateRunState();
+}
+
+async function localButton() {
+  const m = cur();
+  const ls = state.local[m.id];
+  if (state.downloading?.id === m.id) { state.downloading.ctrl.abort(); return; }
+  if (ls?.folderReady && state.detected.state === "ok") {
+    try { await fetch(L.getUrl() + "/sdcpp/v1/models/refresh", { method: "POST" }); } catch {}
+    await pollLocal(true);
+    return;
+  }
+  if (!ls?.hasFolder) { openLocalDialog(); return; }
+  await downloadLocal(m.id);
+}
+
+async function downloadLocal(id) {
+  if (state.downloading) return false;
+  showError("");
+  const ctrl = new AbortController();
+  state.downloading = { ctrl, id };
+  renderLocal(); renderModels();
+  try {
+    await L.downloadModel(id, { signal: ctrl.signal, onProgress: (p) => renderLocal(p) });
+    state.downloading = null;
+    toast("Modelo descargado en la carpeta de stable-diffusion.cpp.");
+    await pollLocal(true);
+    return true;
+  } catch (err) {
+    state.downloading = null;
+    await pollLocal(true);
+    if (err.name === "AbortError" || ctrl.signal.aborted) toast("Descarga en pausa. Puedes continuarla cuando quieras.");
+    else showError("No se pudo descargar: " + (err.message || err));
+    return false;
+  }
+}
+
+function openLocalDialog() {
+  $("sdUrl").value = L.getUrl();
+  $("manualArgs").hidden = L.canUseFolders();
+  $("manualCmd").textContent = `start-server.bat ${L.serverArgs()}`;
+  $("pickFolder").disabled = !L.canUseFolders();
+  renderLocalDialog();
+  $("localDlg").showModal();
+  pollLocal(true);
+}
+
+async function renderLocalDialog() {
+  const d = state.detected;
+  const h = await L.savedFolder();
+  $("folderState").textContent = h ? `Conectada: «${h.name}»` : L.canUseFolders() ? "Sin conectar" : "Tu navegador no permite conectar carpetas (usa Chrome o Edge)";
+  $("forgetFolder").hidden = !h;
+  const box = $("lcStatusBox");
+  if (d.state === "ok") {
+    const n = d.files.length;
+    box.innerHTML = `<b>Conectado</b> a ${escapeHtml(L.getUrl())}. El motor ve ${n} archivo${n === 1 ? "" : "s"} de modelos.`;
+  } else if (d.state === "blocked") {
+    box.innerHTML = `<b>El motor está abierto, pero no deja entrar a esta web.</b> ` +
+      (h ? `Ciérralo y vuelve a abrirlo con <code class="inline">start-server.bat</code>: ya está configurado en tu carpeta.`
+         : `Conecta su carpeta (paso 2) o arráncalo con: <code class="inline">${escapeHtml(L.serverArgs())}</code>`);
+  } else if (d.state === "error") {
+    box.innerHTML = `<b>El motor responde con un error:</b> ${escapeHtml(d.message)}`;
+  } else {
+    box.innerHTML = `<b>No encuentro stable-diffusion.cpp</b> en ${escapeHtml(L.getUrl())}. Arráncalo con <code class="inline">start-server.bat</code> (paso 3). ` +
+      `Si ya estaba abierto, ciérralo y vuelve a abrirlo así: ${h ? "la web ya lo dejó configurado en tu carpeta para aceptar esta página" : `necesita arrancar con <code class="inline">${escapeHtml(L.serverArgs())}</code>`}. ` +
+      `Si Chrome pregunta por acceso a la red local, permítelo.`;
+  }
+}
+
+async function chooseFolder() {
+  try {
+    const r = await L.pickFolder();
+    toast(r.hasServer ? `Carpeta «${r.name}» conectada y configurada.` : `Carpeta «${r.name}» conectada. No veo sd-server dentro: asegúrate de que es la carpeta donde descomprimiste stable-diffusion.cpp.`);
+    if (state.detected.state === "ok" || state.detected.state === "blocked")
+      toast("Listo. Cierra stable-diffusion.cpp y vuelve a abrirlo con start-server.bat para aplicar la configuración.");
+  } catch (err) {
+    if (err?.name !== "AbortError") showError("No se pudo conectar la carpeta: " + (err.message || err));
+  }
+  await pollLocal(true);
+}
+
 // ---------------------------------------------------------------- modo
 function setMode(mode) {
+  if (!cur().modes.includes(mode)) return;
   state.mode = mode;
   store.set("mode", mode);
   applyMode();
@@ -249,15 +488,18 @@ function applyMode() {
   $("tabGen").setAttribute("aria-selected", String(!edit));
   $("tabEdit").setAttribute("aria-selected", String(edit));
   $("inputBlock").hidden = !edit;
+  $("cropHint").hidden = cur().engine !== "browser";
   $("promptLabel").textContent = edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
   $("prompt").placeholder = edit
     ? "Cambia el cielo por una tormenta eléctrica, deja a la persona igual"
     : "Un faro en un acantilado al atardecer, fotografía analógica, grano fino";
   $("runBtn").textContent = edit ? "Editar imagen" : "Generar imagen";
+  $("sizeField").hidden = edit && isLocal();
   $("emptyTitle").textContent = edit ? "Sube una imagen y di qué cambiar" : "Tu primera imagen aparecerá aquí";
   $("emptyText").textContent = edit
     ? "Arrástrala al panel, pégala con Ctrl+V o usa «Editar esta imagen» en un resultado."
     : "Escribe lo que quieres y pulsa Generar.";
+  updateCropBox();
   renderChips();
   updateRunState();
 }
@@ -276,16 +518,33 @@ function renderChips() {
   }
 }
 
+function blocker() {
+  const m = cur();
+  if (m.engine === "browser") {
+    if (state.support?.reason) return "Este navegador no puede ejecutar Klein";
+    if (state.downloading?.id === "klein") return "Espera a que termine la descarga";
+    if (state.model && state.model.status !== "ready") return "Primero se descargará el modelo";
+  } else {
+    const ls = state.local[m.id];
+    if (state.downloading?.id === m.id) return "Espera a que termine la descarga";
+    if (state.detected.state === "blocked") return "El motor bloquea esta web: pulsa Configurar";
+    if (state.detected.state !== "ok") return ls?.folderReady ? "Arranca stable-diffusion.cpp" : "Configura el motor de tu equipo";
+    if (!ls?.serverReady) return ls?.hasFolder ? "Primero se descargará el modelo" : "Faltan los archivos del modelo";
+  }
+  return null;
+}
+
 function updateRunState() {
   const busy = !!state.job;
-  let hint = "Ctrl + Enter para lanzar";
-  if (state.support?.reason) hint = "Este navegador no es compatible";
-  else if (state.downloading) hint = "Espera a que termine la descarga";
-  else if (state.model && state.model.status !== "ready") hint = "Primero se descargará el modelo";
-  else if (state.mode === "edit" && !state.input) hint = "Sube la imagen que quieres editar";
-  else if (!$("prompt").value.trim()) hint = state.mode === "edit" ? "Escribe qué quieres cambiar" : "Escribe una descripción";
+  let hint = blocker() || "Ctrl + Enter para lanzar";
+  if (!blocker()) {
+    if (state.mode === "edit" && !state.input) hint = "Sube la imagen que quieres editar";
+    else if (!$("prompt").value.trim()) hint = state.mode === "edit" ? "Escribe qué quieres cambiar" : "Escribe una descripción";
+  }
   $("formHint").textContent = busy ? "Trabajando…" : hint;
-  $("runBtn").disabled = busy || !!state.support?.reason || !!state.downloading;
+  const m = cur();
+  $("runBtn").disabled = busy || (m.engine === "browser" && (!!state.support?.reason || state.downloading?.id === "klein")) ||
+    (m.engine === "local" && state.downloading?.id === m.id);
   $("cancelBtn").hidden = !busy;
 }
 
@@ -306,17 +565,27 @@ async function setInput(blob, name = "imagen") {
   $("inputImg").src = url;
   const kb = blob.size / 1024;
   $("inputMeta").textContent = `${dims.w}×${dims.h} · ${kb < 1024 ? Math.round(kb) + " KB" : (kb / 1024).toFixed(1) + " MB"}`;
-  // Recuadro del recorte cuadrado central que usa el modelo
-  const box = $("cropBox"), r = Math.min(dims.w, dims.h);
-  box.style.left = `${((dims.w - r) / 2 / dims.w) * 100}%`;
-  box.style.top = `${((dims.h - r) / 2 / dims.h) * 100}%`;
-  box.style.width = `${(r / dims.w) * 100}%`;
-  box.style.height = `${(r / dims.h) * 100}%`;
-  box.hidden = dims.w === dims.h;
   $("dropEmpty").hidden = true;
   $("dropPreview").hidden = false;
-  if (state.mode !== "edit") { setMode("edit"); toast("Cambiado a modo Editar."); }
+  if (state.mode !== "edit") {
+    if (!cur().modes.includes("edit")) selectModel("flux-kontext");
+    setMode("edit");
+    toast("Cambiado a modo Editar.");
+  }
+  updateCropBox();
   updateRunState();
+}
+
+/** Klein usa el recorte cuadrado central; los modelos grandes usan la imagen entera. */
+function updateCropBox() {
+  const box = $("cropBox"), d = state.input;
+  if (!d || cur().engine !== "browser" || d.w === d.h) { box.hidden = true; return; }
+  const r = Math.min(d.w, d.h);
+  box.style.left = `${((d.w - r) / 2 / d.w) * 100}%`;
+  box.style.top = `${((d.h - r) / 2 / d.h) * 100}%`;
+  box.style.width = `${(r / d.w) * 100}%`;
+  box.style.height = `${(r / d.h) * 100}%`;
+  box.hidden = false;
 }
 
 function clearInput(silent) {
@@ -329,16 +598,27 @@ function clearInput(silent) {
   if (!silent) updateRunState();
 }
 
+/** Tamaño de salida para editar con un modelo grande: el de la imagen, a ~1 megapíxel. */
+function editSize(w, h) {
+  const s = Math.sqrt((1024 * 1024) / (w * h));
+  const r16 = (x) => Math.max(256, Math.min(2048, Math.round((x * s) / 16) * 16));
+  return [r16(w), r16(h)];
+}
+
 // ---------------------------------------------------------------- vistas
-const VIEWS = ["unsupported", "needModel", "empty", "progress", "result"];
+const VIEWS = ["unsupported", "needModel", "needLocal", "empty", "progress", "result"];
 const showView = (name) => { for (const v of VIEWS) $(v).hidden = v !== name; };
 
 function refreshView() {
   updateRunState();
   if (state.job) return showView("progress");
   if (state.current) return showView("result");
-  if (state.support?.reason) return showView("unsupported");
-  if (state.model && state.model.status !== "ready") return showView("needModel");
+  if (cur().engine === "browser") {
+    if (state.support?.reason) return showView("unsupported");
+    if (state.model && state.model.status !== "ready") return showView("needModel");
+  } else if (state.detected.state !== "ok" || !state.local[cur().id]?.serverReady) {
+    return showView("needLocal");
+  }
   showView("empty");
 }
 
@@ -349,37 +629,62 @@ function showError(msg) {
 
 // ---------------------------------------------------------------- ejecución
 async function run() {
-  if (state.job || state.downloading || state.support?.reason) return;
+  if (state.job) return;
   showError("");
+  const m = cur();
   const edit = state.mode === "edit";
   const prompt = $("prompt").value.trim();
   if (edit && !state.input) { toast("Sube la imagen que quieres editar."); $("drop").focus(); return; }
   if (!prompt) { toast(edit ? "Escribe qué quieres cambiar." : "Escribe una descripción."); $("prompt").focus(); return; }
 
-  // Traducir al inglés (traductor integrado de Chrome, en el dispositivo). Se prepara ya,
-  // mientras dura el clic del usuario, porque Chrome lo exige para descargar el idioma.
+  // Traducción al inglés (Chrome, en el dispositivo). Se prepara durante el clic.
   const translating = $("translate").checked ? toEnglish(prompt).catch(() => null) : Promise.resolve(null);
 
-  // Si el modelo no está descargado, se descarga primero
-  if (state.model?.status !== "ready" && !(await download())) return;
+  if (m.engine === "browser") {
+    if (state.support?.reason || state.downloading) return;
+    if (state.model?.status !== "ready" && !(await downloadKlein())) return;
+  } else {
+    if (state.downloading) return;
+    await pollLocal(true);
+    const ls = state.local[m.id];
+    if (state.detected.state !== "ok" && !ls?.hasFolder) { openLocalDialog(); return; }
+    if (!ls?.serverReady && !ls?.folderReady) { if (!(await downloadLocal(m.id))) return; }
+    if (state.detected.state !== "ok") {
+      showError(state.detected.state === "blocked"
+        ? "stable-diffusion.cpp no deja entrar a esta web. Ciérralo y ábrelo con start-server.bat (la web ya lo configuró), o pulsa Configurar."
+        : "No encuentro stable-diffusion.cpp. Ábrelo con start-server.bat desde su carpeta (si ya estaba abierto, ciérralo y vuelve a abrirlo así) y pulsa otra vez.");
+      return;
+    }
+    if (!state.local[m.id]?.serverReady) {
+      try { await fetch(L.getUrl() + "/sdcpp/v1/models/refresh", { method: "POST" }); } catch {}
+      await pollLocal(true);
+    }
+  }
 
-  const [width, height] = $("size").value.split("x").map(Number);
   const steps = Number($("steps").value);
   const seedTxt = $("seed").value.trim();
   const seed = seedTxt === "" ? Math.floor(Math.random() * 2 ** 31) : Math.max(0, parseInt(seedTxt, 10) || 0);
   const reference = edit ? state.input.blob : null;
+  let [width, height] = $("size").value.split("x").map(Number);
+  if (edit && m.engine === "local") [width, height] = editSize(state.input.w, state.input.h);
+  const guidance = m.guidance ? Number($("guidance").value) : undefined;
+
   const ctrl = new AbortController();
   state.job = { ctrl, steps, runStart: null, firstFraction: 0, t0: performance.now() };
   setProgress({ text: $("translate").checked ? "Traduciendo el prompt…" : "Preparando el modelo…", fraction: null });
   refreshView();
   renderModel();
+  renderLocal();
 
   const english = await translating;
   const promptUsed = english && english.trim() && english.trim() !== prompt ? english.trim() : prompt;
-  const meta = { mode: state.mode, prompt, promptUsed, width, height, steps, size: $("size").value, inputBlob: reference };
+  const meta = { mode: state.mode, model: m.id, prompt, promptUsed, width, height, steps, size: $("size").value, inputBlob: reference };
 
   try {
-    const out = await E.run({ prompt: promptUsed, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onEngineEvent });
+    const out = m.engine === "browser"
+      ? await E.run({ prompt: promptUsed, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onKleinEvent })
+      : await L.run(m.id, { prompt: promptUsed, width, height, steps, seed, guidance, reference, signal: ctrl.signal,
+          detected: state.detected, onEvent: (p) => setProgress(p) });
     const elapsed = (performance.now() - state.job.t0) / 1000;
     const item = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
@@ -396,13 +701,12 @@ async function run() {
     const aborted = ctrl.signal.aborted || err?.name === "AbortError";
     finishJob();
     if (aborted) toast("Cancelado.");
-    else { console.error(err); showError(friendlyError(err)); }
+    else { console.error(err); showError(friendlyError(err, m)); }
   }
 }
 
 // ---------------------------------------------------------------- traducción (Chrome, en el dispositivo)
-let translators = {};
-// Las APIs integradas a veces no responden (componente sin instalar): nunca esperar indefinidamente.
+const translators = {};
 const within = (ms, p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 async function toEnglish(text) {
   try { return await within(90000, toEnglishInner(text)); }
@@ -415,7 +719,7 @@ async function toEnglishInner(text) {
     try {
       const det = await within(4000, LanguageDetector.create());
       const [top] = await within(4000, det.detect(text));
-      if (top?.detectedLanguage === "en" && top.confidence > 0.5) return null; // ya está en inglés
+      if (top?.detectedLanguage === "en" && top.confidence > 0.5) return null;
       if (top?.detectedLanguage && top.detectedLanguage !== "und" && top.confidence > 0.5) source = top.detectedLanguage;
     } catch {}
   }
@@ -434,8 +738,13 @@ async function toEnglishInner(text) {
   return await within(15000, tr.translate(text));
 }
 
-function friendlyError(err) {
+function friendlyError(err, m) {
   const msg = String(err?.message || err);
+  if (m.engine === "local") {
+    if (/fetch|network/i.test(msg)) return "Se perdió la conexión con stable-diffusion.cpp. ¿Sigue abierto? " + msg;
+    if (/memory|alloc|vram/i.test(msg)) return "Tu equipo se quedó sin memoria para este modelo. Prueba un tamaño más pequeño. (" + msg + ")";
+    return "stable-diffusion.cpp no pudo terminar: " + msg;
+  }
   if (/device.?lost|out of memory|OutOfMemory|allocation|createBuffer/i.test(msg))
     return "La GPU se quedó sin memoria. Prueba un tamaño más pequeño, cierra otras pestañas pesadas y vuelve a intentarlo.";
   if (/fetch|network|Load failed/i.test(msg))
@@ -443,7 +752,7 @@ function friendlyError(err) {
   return "Algo falló al ejecutar el modelo: " + msg;
 }
 
-function onEngineEvent(ev) {
+function onKleinEvent(ev) {
   const job = state.job;
   if (!job) return;
   const d = ev.detail || {};
@@ -459,9 +768,8 @@ function onEngineEvent(ev) {
     if (d.steps) job.steps = d.steps;
     else text = `Generando · paso ${d.step} de ${job.steps}`;
     fraction = d.steps ? d.step / d.steps : (d.step - 1 + (d.n ? d.i / d.n : 1)) / job.steps;
-    if (job.runStart === null) { job.runStart = performance.now(); job.firstFraction = fraction; }
   }
-  setProgress({ text, fraction, stage: ev.stage });
+  setProgress({ text, fraction, stage: ev.stage === "denoise" ? "sampling" : ev.stage });
 }
 
 function setProgress({ text, fraction, stage }) {
@@ -474,13 +782,15 @@ function setProgress({ text, fraction, stage }) {
   $("progressPct").textContent = determinate ? pct + "%" : "";
   $("progressBar").style.width = pct + "%";
   $("progressMsg").textContent = text;
-
   let eta = "";
-  if (job && stage === "denoise" && job.runStart !== null && fraction > job.firstFraction) {
-    const per = (performance.now() - job.runStart) / (fraction - job.firstFraction);
-    eta = `Quedan ~${fmtTime(((1 - fraction) * per) / 1000)}`;
-  } else if (stage && /weights|text-encoder|embeddings/.test(stage)) {
-    eta = "La primera imagen de cada visita tarda más: hay que subir el modelo a la GPU.";
+  if (job && stage === "sampling" && determinate) {
+    if (job.runStart === null || fraction < job.firstFraction) { job.runStart = performance.now(); job.firstFraction = fraction; }
+    else if (fraction > job.firstFraction) {
+      const per = (performance.now() - job.runStart) / (fraction - job.firstFraction);
+      eta = `Quedan ~${fmtTime(((1 - fraction) * per) / 1000)}`;
+    }
+  } else if (stage && /weights|text-encoder|embeddings|preparing/.test(stage)) {
+    eta = "La primera imagen tarda más: hay que cargar el modelo en la GPU.";
   }
   $("progressEta").textContent = eta;
 }
@@ -489,6 +799,7 @@ function finishJob() {
   state.job = null;
   refreshView();
   renderModel();
+  renderLocal();
 }
 
 function cancel() {
@@ -515,14 +826,15 @@ function showItem(item) {
     $("frame").style.setProperty("--split", "50%");
   }
   const kind = item.mode === "edit" ? "Edición" : "Generación";
+  const mname = item.model ? modelById(item.model).name : "";
   const secs = item.elapsed ? ` · ${item.elapsed} s` : "";
   $("resultInfo").innerHTML =
-    `<strong>${kind}</strong> · ${item.width}×${item.height} · ${item.steps} pasos · semilla ${item.seed}${secs}<br>` +
+    `<strong>${kind}</strong>${mname ? " · " + escapeHtml(mname) : ""} · ${item.width}×${item.height} · ${item.steps} pasos · semilla ${item.seed}${secs}<br>` +
     `<span title="${escapeHtml(item.prompt)}">${escapeHtml(truncate(item.prompt, 120))}</span>` +
     (item.promptUsed && item.promptUsed !== item.prompt
       ? `<br><span class="muted" title="${escapeHtml(item.promptUsed)}">Enviado al modelo: ${escapeHtml(truncate(item.promptUsed, 120))}</span>` : "");
   $("downloadBtn").href = state.resultUrl;
-  $("downloadBtn").download = `ai-image_${item.mode}_${item.seed}.png`;
+  $("downloadBtn").download = `ai-image_${item.model || item.mode}_${item.seed}.png`;
   showError("");
   showView("result");
   renderHistory();
@@ -530,11 +842,12 @@ function showItem(item) {
 
 function reuse(item) {
   if (!item) return;
+  if (item.model && MODELS.some((m) => m.id === item.model)) selectModel(item.model);
   setMode(item.mode || "generate");
   $("prompt").value = item.prompt;
   if (item.size && [...$("size").options].some((o) => o.value === item.size)) $("size").value = item.size;
   $("steps").value = item.steps;
-  $("stepsOut").textContent = item.steps;
+  $("stepsOut").textContent = $("steps").value;
   $("seed").value = item.seed;
   if (item.inputBlob) setInput(item.inputBlob, "original.png");
   updateRunState();
@@ -543,6 +856,7 @@ function reuse(item) {
 
 function useAsInput(item) {
   if (!item) return;
+  if (!cur().modes.includes("edit")) selectModel(state.local["flux-kontext"]?.serverReady ? "flux-kontext" : "klein");
   setInput(new File([item.blob], `resultado_${item.seed}.png`, { type: "image/png" }));
   setMode("edit");
   $("prompt").value = "";
@@ -578,9 +892,10 @@ function renderHistory() {
     el.setAttribute("role", "button");
     el.setAttribute("aria-label", "Ver: " + item.prompt);
     el.title = item.prompt;
+    const label = item.model && modelById(item.model)?.id === item.model ? modelById(item.model).short : item.mode === "edit" ? "Edición" : "Generada";
     el.innerHTML =
       `<img src="${url}" alt="" loading="lazy">` +
-      `<span class="tmodel">${item.mode === "edit" ? "Edición" : "Generada"}</span>` +
+      `<span class="tmodel">${escapeHtml(label)}</span>` +
       `<button type="button" class="tdel" aria-label="Eliminar del historial" title="Eliminar">×</button>`;
     el.addEventListener("click", (e) => { if (!e.target.closest(".tdel") && !state.job) showItem(item); });
     el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !state.job) { e.preventDefault(); showItem(item); } });
@@ -613,7 +928,7 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), 3000);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
 }
 
 function confirmDialog(title, text, yes) {
@@ -637,11 +952,22 @@ function bind() {
   $("tabGen").addEventListener("click", () => setMode("generate"));
   $("tabEdit").addEventListener("click", () => setMode("edit"));
 
-  $("dlBtn").addEventListener("click", toggleDownload);
-  $("needDl").addEventListener("click", () => download());
+  $("dlBtn").addEventListener("click", () => (state.downloading?.id === "klein" ? state.downloading.ctrl.abort() : downloadKlein()));
+  $("needDl").addEventListener("click", () => downloadKlein());
   $("delModel").addEventListener("click", removeModel);
+  $("lcDlBtn").addEventListener("click", localButton);
+  $("lcSetup").addEventListener("click", openLocalDialog);
+  $("needLocalBtn").addEventListener("click", () => {
+    const ls = state.local[cur().id];
+    if (ls?.hasFolder && !ls.folderReady) localButton(); else openLocalDialog();
+  });
+  $("pickFolder").addEventListener("click", chooseFolder);
+  $("forgetFolder").addEventListener("click", async () => { await L.forgetFolder(); await pollLocal(true); toast("Carpeta olvidada."); });
+  $("sdUrlSave").addEventListener("click", () => { L.setUrl($("sdUrl").value.trim() || "http://127.0.0.1:1234"); pollLocal(true); toast("Dirección guardada."); });
+  $("localDlg").addEventListener("close", () => { pollLocal(true); refreshView(); });
 
-  $("steps").addEventListener("input", () => { $("stepsOut").textContent = $("steps").value; store.set("steps", Number($("steps").value)); });
+  $("steps").addEventListener("input", () => { $("stepsOut").textContent = $("steps").value; store.set("steps:" + cur().id, Number($("steps").value)); });
+  $("guidance").addEventListener("input", () => { $("guidanceOut").textContent = Number($("guidance").value).toFixed(1); store.set("guidance:" + cur().id, Number($("guidance").value)); });
   $("size").addEventListener("change", () => store.set("size", $("size").value));
   $("translate").addEventListener("change", () => store.set("translate", $("translate").checked));
   $("seedRandom").addEventListener("click", () => { $("seed").value = ""; toast("Semilla aleatoria."); });
@@ -675,7 +1001,7 @@ function bind() {
   $("reuseBtn").addEventListener("click", () => reuse(state.current));
 
   $("clearHistory").addEventListener("click", async () => {
-    const ok = await confirmDialog("¿Borrar todo el historial?", "Se eliminarán las imágenes guardadas en este navegador. El modelo no se borra.", "Borrar historial");
+    const ok = await confirmDialog("¿Borrar todo el historial?", "Se eliminarán las imágenes guardadas en este navegador. Los modelos no se borran.", "Borrar historial");
     if (!ok) return;
     try { await db.clear(); } catch {}
     state.history = [];
@@ -685,6 +1011,7 @@ function bind() {
     toast("Historial borrado.");
   });
 
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pollLocal(true); });
   window.addEventListener("beforeunload", (e) => {
     if (state.downloading || state.job) { e.preventDefault(); e.returnValue = ""; }
   });

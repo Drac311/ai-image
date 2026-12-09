@@ -354,3 +354,15 @@ div.conn { cursor: default; }
 }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; cursor: pointer; line-height: 1.4; }
 .check input { margin: 2px 0 0; accent-color: var(--accent); }
+.model .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; }
+.badge.browser { color: #9fd9ff; border: 1px solid rgba(120, 190, 255, 0.4); }
+.badge.local { color: #c8f7c5; border: 1px solid rgba(110, 220, 120, 0.4); }
+.model-state { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.model-state .dot { width: 7px; height: 7px; }
+.tab:disabled { opacity: 0.35; cursor: not-allowed; }
+.dialog.wide { max-width: 640px; }
+dialog:has(.dialog.wide) { width: min(640px, calc(100vw - 32px)); }
+.steps.compact { margin: 6px 0 10px; gap: 12px; }
+.steps.compact small { line-height: 1.5; }
+.row-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.model-quant { white-space: nowrap; }

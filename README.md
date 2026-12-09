@@ -1,73 +1,111 @@
 # AI Image Local
 
-Genera y edita imágenes con **FLUX.2 Klein 4B** directamente en tu navegador. La IA se ejecuta en tu GPU mediante **WebGPU**, igual que WebLLM, así que no hay servidor, ni instalación, ni cuentas. Tus imágenes y tus prompts no salen de tu ordenador.
+Genera y edita imágenes con IA desde una sola web, sin cuentas y sin enviar tus imágenes a ningún servidor. Funciona como [chat-ai](https://github.com/Drac311/chat-ai): unos modelos se ejecutan dentro del navegador y los grandes en tu propio equipo, y todo se maneja desde la web.
 
 **Web:** https://drac311.github.io/ai-image/
 
-## Cómo funciona
+| Modelo | Dónde se ejecuta | Para qué | Tamaño |
+|---|---|---|---|
+| FLUX.2 Klein 4B | En el navegador (WebGPU) | Generar y editar, rápido y sin instalar nada | 5,7 GB |
+| FLUX.1 [dev] · Q8 (8 bits) | En tu equipo (stable-diffusion.cpp) | Máxima calidad creando desde texto | 18 GB |
+| FLUX.1 Kontext [dev] · Q8 (8 bits) | En tu equipo | Editar con instrucciones conservando personajes y estilo | 18 GB (comparte 5,5 GB con FLUX.1 dev) |
+| Qwen-Image-Edit · Q4 (4 bits) | En tu equipo | Edición precisa; muy bueno con texto dentro de la imagen | 19 GB |
 
-1. Al abrir la web, comprueba si tu navegador tiene WebGPU y qué GPU tienes.
-2. **Detecta si el modelo ya está descargado** en el almacenamiento privado del navegador (OPFS).
-3. Si no lo está, **lo descarga una sola vez**: unos 5,7 GB en ordenador o 3,6 GB en móvil. Ves el progreso y la velocidad, puedes pausar, y si se corta continúa donde se quedó.
-4. Genera o edita imágenes dentro de la pestaña:
-   - **Generar:** describe la imagen que quieres.
-   - **Editar:** sube una imagen (arrastrándola, haciendo clic o pegándola con Ctrl+V) y escribe qué quieres cambiar.
+## Por qué hay dos motores
 
-En las visitas siguientes el modelo ya está guardado y no se vuelve a descargar.
+FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit tienen entre 12.000 y 20.000 millones de parámetros. Hoy no existe ningún motor que los ejecute dentro de una pestaña del navegador. Para los textos, chat-ai usa WebLLM, pero no hay nada equivalente para imágenes. Así que la web hace lo mismo que chat-ai con Ollama o LM Studio: detecta un programa de tu equipo y le manda el trabajo. Ese programa es [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), gratuito y de código abierto. Es el "llama.cpp" de las imágenes.
 
-## Requisitos
+## Empezar
 
-- **Navegador con WebGPU:** Chrome o Edge 121+, o Safari 18+. Firefox todavía no lo tiene activado por defecto en todos los sistemas.
-- **GPU:** una tarjeta dedicada o un Mac con chip M. El modelo ocupa unos 4 GB de memoria de GPU dentro del navegador.
-- **Espacio en disco:** unos 6 GB libres para el modelo.
-- En móviles se usa automáticamente una versión INT4 que carga los pesos por partes desde el disco. Es más lenta, pero cabe en un iPhone.
+### En el navegador (FLUX.2 Klein 4B)
 
-Para comprobar WebGPU en Chrome, abre `chrome://gpu` y busca que "WebGPU" diga *Hardware accelerated*.
+1. Abre la web en Chrome o Edge y elige **FLUX.2 Klein 4B**.
+2. La web detecta si el modelo ya está guardado en el navegador. Si no lo está, lo descarga una vez (se puede pausar y reanudar).
+3. Genera o edita.
 
-## Uso
+### En tu equipo (FLUX.1 dev, Kontext, Qwen-Image-Edit)
 
-- **Tamaño:** hasta 1024×1024 o formatos 3:4, 4:3, 9:16 y 16:9. Las imágenes más pequeñas salen más rápido.
-- **Pasos:** el valor recomendado es 4. Con 1 o 2 pasos va más rápido; con más, la imagen sale algo más nítida.
-- **Editar esta imagen:** encadena ediciones sobre un resultado.
-- **Reusar ajustes:** carga el prompt, el tamaño, los pasos y la semilla para repetir o variar un resultado.
-- **Historial:** se guarda en tu navegador (IndexedDB).
-- **Borrar del navegador**, en la tarjeta del modelo, libera los GB que ocupa.
+1. **Descarga stable-diffusion.cpp** desde [sus versiones en GitHub](https://github.com/leejet/stable-diffusion.cpp/releases/latest) y descomprímelo en una carpeta:
+   - **Windows con NVIDIA:** el zip que acaba en `win-cuda12-x64.zip` y también `cudart-sd-bin-win-cu12-x64.zip`, descomprimidos en la misma carpeta.
+   - **Windows con AMD o Intel:** el que acaba en `win-vulkan-x64.zip`.
+   - **Linux o Mac:** el zip de tu sistema.
+2. En la web, elige uno de los modelos grandes, pulsa **Configurar** y luego **Elegir carpeta**, y selecciona esa carpeta. La web:
+   - crea `models/diffusion_models`, `models/text_encoders` y `models/vae`;
+   - escribe `start-server.local.bat` y `start-server.local.sh`, que configuran el lanzador oficial para que acepte esta web.
+3. Pulsa **Descargar**. La web descarga los archivos del modelo directamente en esa carpeta, con pausa y reanudación.
+4. **Abre el motor** con `start-server.bat` (doble clic) o `./start-server.sh`, y deja la ventana abierta. La web lo detecta sola y el modelo aparece como "Listo en tu equipo".
 
-### Límites de la edición
+Si Chrome pregunta si la web puede acceder a dispositivos de tu **red local**, acepta: es como habla con stable-diffusion.cpp en tu PC.
 
-Para editar, el modelo usa una versión reducida de tu imagen (256×256) y su **recorte cuadrado central**. En la vista previa verás marcada la zona que se usa. Funciona bien para cambiar el fondo, el estilo, la ropa o la iluminación, pero no conserva detalles muy finos de la imagen original.
+Para conectar la carpeta hace falta Chrome o Edge. En otros navegadores, arranca el motor a mano con:
 
-### ¿Por qué FLUX.2 Klein y no FLUX.1 dev, Kontext o Qwen-Image-Edit?
+```
+start-server.bat --cors-origins https://drac311.github.io --offload-to-cpu --diffusion-fa
+```
 
-Esos modelos tienen entre 12.000 y 20.000 millones de parámetros, y nadie los ha adaptado para ejecutarse en un navegador. Además, una pestaña solo puede usar unos 5 GB de memoria de GPU. FLUX.2 Klein 4B es de Black Forest Labs, los creadores de FLUX: es el modelo más capaz de esa familia que cabe en un navegador, y genera y edita con el mismo modelo.
+### Requisitos para los modelos grandes
+
+- **GPU:** 8 GB de VRAM o más (mejor 12–16 GB). Con `--offload-to-cpu`, lo que no cabe en la GPU va a la RAM.
+- **RAM:** unos 32 GB.
+- **Disco:** unos 18–19 GB por modelo.
+
+## Qué descarga la web
+
+| Modelo | Archivos (en `models/`) | Origen |
+|---|---|---|
+| FLUX.1 [dev] | `diffusion_models/flux1-dev-q8_0.gguf` | [leejet/FLUX.1-dev-gguf](https://huggingface.co/leejet/FLUX.1-dev-gguf) |
+| FLUX.1 Kontext [dev] | `diffusion_models/flux1-kontext-dev-Q8_0.gguf` | [QuantStack/FLUX.1-Kontext-dev-GGUF](https://huggingface.co/QuantStack/FLUX.1-Kontext-dev-GGUF) |
+| Los dos FLUX | `text_encoders/clip_l.safetensors`, `text_encoders/t5xxl_fp8_e4m3fn.safetensors` | [comfyanonymous/flux_text_encoders](https://huggingface.co/comfyanonymous/flux_text_encoders) |
+| Los dos FLUX | `vae/ae.safetensors` | [Comfy-Org/Lumina_Image_2.0_Repackaged](https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged) (el VAE de FLUX.1) |
+| Qwen-Image-Edit | `diffusion_models/Qwen_Image_Edit-Q4_K_M.gguf` | [QuantStack/Qwen-Image-Edit-GGUF](https://huggingface.co/QuantStack/Qwen-Image-Edit-GGUF) |
+| Qwen-Image-Edit | `text_encoders/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf`, `text_encoders/Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf` | [mradermacher/Qwen2.5-VL-7B-Instruct-GGUF](https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF) |
+| Qwen-Image-Edit | `vae/qwen_image_vae.safetensors` | [Comfy-Org/Qwen-Image_ComfyUI](https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI) |
+
+Las cuantizaciones elegidas son las equivalentes en GGUF a lo que pedías. Q8_0 son 8 bits, como FP8, y es lo que mejor funciona en stable-diffusion.cpp. Q4_K_M son 4 bits, como NF4.
+
+### ¿Ya tienes modelos descargados?
+
+La web también reconoce otros archivos equivalentes que tenga stable-diffusion.cpp, como otra cuantización de FLUX.1 dev o `t5xxl_fp16`, y los usa sin descargar nada. Si los tienes en la carpeta de **ComfyUI**, puedes decirle a stable-diffusion.cpp que la use. Añade al final de `start-server.local.bat`:
+
+```bat
+set "MODEL_DIR=C:\ruta\a\ComfyUI\models"
+```
+
+ComfyUI usa los mismos nombres de carpeta (`diffusion_models`, `text_encoders`, `vae`).
+
+## Traducción del prompt
+
+Todos estos modelos entienden mejor el inglés. En Chrome de escritorio, la web traduce tu prompt al inglés en tu propio equipo antes de generar. Debajo de cada resultado verás el texto que se envió al modelo. Puedes desactivarlo debajo del prompt.
+
+## Privacidad
+
+- Los prompts y las imágenes no salen de tu equipo.
+- La web solo se conecta a Hugging Face y jsDelivr para descargar modelos y librerías, y a stable-diffusion.cpp en `127.0.0.1`.
+- stable-diffusion.cpp solo acepta conexiones de tu propio PC, y de esta web porque así se configura con `--cors-origins`.
 
 ## Desarrollo
 
-Es una web estática sin compilación. Para probarla en local basta con cualquier servidor de archivos:
+Es una web estática sin compilación:
 
 ```bash
-python3 -m http.server 8000
-# abre http://localhost:8000
+python3 -m http.server 8000   # http://localhost:8000
 ```
 
-Añade `?demo` a la URL (`http://localhost:8000/?demo`) para probar la interfaz con un motor simulado, sin GPU ni descargas.
-
-### Estructura
+Con `?demo` (`http://localhost:8000/?demo`), el motor del navegador se simula, sin GPU ni descargas. Si pruebas en local, la web configura el motor con tu propio origen (`http://localhost:8000`).
 
 | Archivo | Qué hace |
 |---|---|
-| `index.html`, `assets/styles.css` | Interfaz |
-| `assets/app.js` | Lógica de la interfaz, historial, progreso |
-| `assets/engine.js` | Comprobación de WebGPU, detección y descarga del modelo, generación y edición |
+| `assets/app.js` | Interfaz, historial, progreso, traducción |
+| `assets/engine.js` | Motor del navegador: WebGPU, detección y descarga de Klein |
+| `assets/local.js` | Motor de tu equipo: detección de stable-diffusion.cpp, carpeta, descargas y trabajos (API `/sdcpp/v1`) |
 | `assets/engine-demo.js` | Motor simulado (`?demo`) |
-| `vendor/flux-klein.js/` | Motor WebGPU de FLUX.2 Klein (copia de [flux-klein.js](https://www.npmjs.com/package/flux-klein.js) 0.7.0) |
-| `coi-serviceworker.min.js` | Activa el aislamiento entre orígenes en GitHub Pages, para que ONNX Runtime pueda usar varios hilos de CPU |
-
-Dependencias que se cargan desde jsDelivr: `onnxruntime-web` 1.31.1 y `@huggingface/transformers` 4.3.2 (solo el tokenizador). Los pesos se descargan del repositorio [radames/flux2-klein-edge-web](https://huggingface.co/radames/flux2-klein-edge-web) en Hugging Face.
+| `vendor/flux-klein.js/` | Copia de [flux-klein.js](https://www.npmjs.com/package/flux-klein.js) 0.7.0 |
+| `coi-serviceworker.min.js` | Aislamiento entre orígenes en GitHub Pages, para usar varios hilos (modificado para no interceptar peticiones externas) |
 
 ## Licencias y créditos
 
 - Código de este proyecto: MIT.
-- [flux-klein.js](https://www.npmjs.com/package/flux-klein.js), de Radames Ajna: MIT.
-- [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker), de Guido Zuidhof: MIT.
-- [FLUX.2 Klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), de Black Forest Labs: Apache 2.0.
+- [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp): MIT.
+- [flux-klein.js](https://www.npmjs.com/package/flux-klein.js): MIT. [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker): MIT.
+- FLUX.2 Klein 4B y Qwen-Image-Edit: Apache 2.0.
+- FLUX.1 [dev] y FLUX.1 Kontext [dev]: [licencia no comercial de FLUX.1 \[dev\]](https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/main/LICENSE.md).
