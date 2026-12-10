@@ -366,3 +366,5 @@ dialog:has(.dialog.wide) { width: min(640px, calc(100vw - 32px)); }
 .steps.compact small { line-height: 1.5; }
 .row-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
 .model-quant { white-space: nowrap; }
+.setup-status { padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid rgba(62, 207, 142, 0.4); background: #0f2219; color: #c9f5df; }
+.setup-status strong { color: #fff; }

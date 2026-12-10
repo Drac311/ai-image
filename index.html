@@ -173,15 +173,19 @@
 
         <!-- Modelos grandes sin preparar -->
         <div class="setup" id="needLocal" hidden>
-          <h1>Modelos grandes en tu equipo</h1>
-          <p>FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit son demasiado grandes para una pestaña del navegador. Igual que chat-ai con Ollama, la web los ejecuta con <strong>stable-diffusion.cpp</strong>, un programa gratuito que los mueve en tu GPU. Tú lo manejas todo desde aquí:</p>
+          <h1>La web lo instala todo</h1>
+          <p>FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit son demasiado grandes para una pestaña, así que se ejecutan en tu GPU con <strong>stable-diffusion.cpp</strong>, igual que chat-ai usa Ollama. No tienes que descargar nada a mano:</p>
           <ol class="steps">
-            <li><span>1</span><div><strong>Descarga stable-diffusion.cpp</strong> y conecta su carpeta. La web la deja configurada.</div></li>
-            <li><span>2</span><div><strong>La web descarga el modelo</strong> en esa carpeta. Si ya lo tienes, lo detecta.</div></li>
-            <li><span>3</span><div><strong>Abre el motor</strong> (<code class="inline">start-server.bat</code>). La web lo detecta sola y genera con él.</div></li>
+            <li><span>1</span><div><strong>Elige una carpeta</strong> de tu PC (por ejemplo, una nueva llamada «AI Image»). La web instala ahí stable-diffusion.cpp (<span id="progSize">33 MB</span>) y lo deja configurado.</div></li>
+            <li><span>2</span><div><strong>La web descarga el modelo</strong> en esa carpeta (<span id="modelSize">18 GB</span>). Se puede pausar y reanudar.</div></li>
+            <li><span>3</span><div><strong>Haz doble clic en <code class="inline" id="launcherName">Iniciar AI Image.bat</code></strong> dentro de esa carpeta. Es lo único que una web no puede hacer por ti: abrir un programa.</div></li>
           </ol>
-          <p class="muted">Necesitas una GPU con 8 GB de VRAM o más (mejor 12–16 GB) y unos 32 GB de RAM.</p>
-          <button type="button" class="primary" id="needLocalBtn">Configurar</button>
+          <p class="setup-status" id="needLocalStatus" hidden></p>
+          <p class="muted">Necesitas una GPU con 8 GB de VRAM o más (mejor 12–16 GB) y unos 32 GB de RAM. Funciona con NVIDIA, AMD e Intel.</p>
+          <div class="row-actions">
+            <button type="button" class="primary" id="needLocalBtn">Instalarlo todo</button>
+            <button type="button" class="link" id="needLocalMore">Opciones avanzadas</button>
+          </div>
         </div>
 
         <!-- Vacío -->
@@ -239,12 +243,12 @@
       <h2>Modelos grandes en tu equipo</h2>
       <p class="muted">FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit son demasiado grandes para una pestaña. Igual que chat-ai usa Ollama, esta web usa <strong>stable-diffusion.cpp</strong>: un programa gratuito que los ejecuta en tu GPU. Tú lo manejas todo desde aquí.</p>
       <ol class="steps compact">
-        <li><span>1</span><div><strong>Descarga stable-diffusion.cpp</strong> desde <a href="https://github.com/leejet/stable-diffusion.cpp/releases/latest" target="_blank" rel="noopener">sus versiones en GitHub</a> y descomprímelo en una carpeta.
-          <small>Windows con NVIDIA: el zip que acaba en <code class="inline">win-cuda12-x64.zip</code> y también <code class="inline">cudart-sd-bin-win-cu12-x64.zip</code>, en la misma carpeta. Windows con AMD o Intel: <code class="inline">win-vulkan-x64.zip</code>. Linux y Mac: el zip de tu sistema.</small></div></li>
-        <li><span>2</span><div><strong>Conecta esa carpeta</strong> para que la web pueda poner ahí los modelos y dejar el motor configurado.
+        <li><span>1</span><div><strong>Carpeta de la web en tu PC.</strong> Elige una carpeta vacía y la web instala stable-diffusion.cpp dentro, o elige una donde ya lo tengas.
           <div class="row-actions"><button type="button" class="ghost" id="pickFolder">Elegir carpeta</button><span class="muted" id="folderState"></span></div></div></li>
-        <li><span>3</span><div><strong>Arranca el motor</strong> con <code class="inline">start-server.bat</code> (doble clic) o <code class="inline">./start-server.sh</code>, y deja la ventana abierta. La web lo detecta sola.
-          <small id="manualArgs" hidden>Tu navegador no deja conectar carpetas. Arráncalo con: <code id="manualCmd"></code></small></div></li>
+        <li><span>2</span><div><strong>Modelos.</strong> La web los descarga en <code class="inline">models/</code> de esa carpeta. También reconoce los que ya tengas.</div></li>
+        <li><span>3</span><div><strong>Arrancar.</strong> Doble clic en <code class="inline">Iniciar AI Image.bat</code> (Windows) o <code class="inline">sh iniciar-ai-image.sh</code> (Linux, Mac), y deja la ventana abierta. La web lo detecta sola.
+          <small id="manualArgs" hidden>Tu navegador no deja conectar carpetas. Descarga stable-diffusion.cpp desde <a href="https://github.com/leejet/stable-diffusion.cpp/releases/latest" target="_blank" rel="noopener">GitHub</a> y arráncalo con: <code id="manualCmd"></code></small>
+          <small>¿Prefieres la versión CUDA (más rápida en NVIDIA)? Descárgala de <a href="https://github.com/leejet/stable-diffusion.cpp/releases/latest" target="_blank" rel="noopener">GitHub</a> y descomprímela en la misma carpeta: la web la usa igual.</small></div></li>
       </ol>
       <label class="label" for="sdUrl">Dirección del motor</label>
       <div class="seed-row"><input id="sdUrl" type="url" placeholder="http://127.0.0.1:1234"><button type="button" class="ghost" id="sdUrlSave">Guardar</button></div>

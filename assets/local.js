@@ -56,6 +56,24 @@ export const MODELS = {
   },
 };
 
+// stable-diffusion.cpp (versión oficial, copiada en este repositorio para poder instalarla desde la web)
+export const SD_VERSION = "master-1221-9e2415c";
+const PROGRAM = {
+  win: { zip: "vendor/sdcpp/sd-win-vulkan-x64.zip", size: 32625056, exe: "sd-server.exe" },
+  linux: { zip: "vendor/sdcpp/sd-linux-vulkan-x86_64.zip", size: 45889616, exe: "sd-server" },
+};
+export function platform() {
+  const p = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent).toLowerCase();
+  if (p.includes("win")) return "win";
+  if (p.includes("mac") || /iphone|ipad/.test(p)) return "mac";
+  if (p.includes("linux") || p.includes("x11")) return "linux";
+  return "other";
+}
+export const canInstallProgram = () => !!PROGRAM[platform()];
+export const programSize = () => PROGRAM[platform()]?.size || 0;
+export const launcherName = () => (platform() === "win" ? "Iniciar AI Image.bat" : "iniciar-ai-image.sh");
+const APP_URL = location.origin + location.pathname.replace(/[^/]*$/, "");
+
 const ORIGIN = location.origin;
 const DEFAULT_URL = "http://127.0.0.1:1234";
 const KEY_URL = "aiimg:sd-url";
@@ -140,14 +158,59 @@ export async function folderAccess(ask = false) {
   return p === "granted" ? h : null;
 }
 
-/** Elige la carpeta de stable-diffusion.cpp y la prepara (subcarpetas y arranque con permisos). */
+/** ¿Hay un sd-server en la carpeta? */
+async function hasProgram(root) {
+  for await (const [name, h] of root.entries()) if (h.kind === "file" && /^sd-server(\.exe)?$/i.test(name)) return true;
+  return false;
+}
+
+/** Elige la carpeta (la de stable-diffusion.cpp, o una vacía para que la web lo instale) y la prepara. */
 export async function pickFolder() {
-  const h = await showDirectoryPicker({ id: "sdcpp", mode: "readwrite" });
-  let hasServer = false;
-  for await (const [name] of h.entries()) if (/^(sd-server(\.exe)?|start-server\.(bat|sh))$/i.test(name)) hasServer = true;
+  const h = await showDirectoryPicker({ id: "sdcpp", mode: "readwrite", startIn: "documents" });
   await kv("readwrite", (s) => s.put(h, "sdcpp"));
   await prepareFolder(h);
-  return { name: h.name, hasServer };
+  return { name: h.name, hasServer: await hasProgram(h) };
+}
+
+/** Instala stable-diffusion.cpp en la carpeta: descarga el zip oficial (servido por esta web) y lo descomprime. */
+export async function installProgram({ onProgress, signal } = {}) {
+  const prog = PROGRAM[platform()];
+  if (!prog) throw new Error("La instalación automática solo está disponible en Windows y Linux.");
+  const root = await folderAccess(true);
+  if (!root) throw new Error("Necesito permiso para escribir en la carpeta.");
+  const res = await fetch(new URL(prog.zip, APP_URL), { signal });
+  if (!res.ok) throw new Error(`No se pudo descargar stable-diffusion.cpp (HTTP ${res.status}).`);
+  const total = Number(res.headers.get("content-length")) || prog.size;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    onProgress?.({ loaded, total, file: "stable-diffusion.cpp" });
+  }
+  const zip = new Uint8Array(loaded);
+  let o = 0;
+  for (const c of chunks) { zip.set(c, o); o += c.byteLength; }
+  const { unzipSync } = await import("../vendor/fflate/fflate.js");
+  const files = unzipSync(zip);
+  const names = Object.keys(files).filter((n) => !n.endsWith("/"));
+  let i = 0;
+  for (const name of names) {
+    if (signal?.aborted) throw Object.assign(new Error("Cancelado"), { name: "AbortError" });
+    const parts = name.split("/");
+    const dir = await dirAt(root, parts.slice(0, -1));
+    const fh = await dir.getFileHandle(parts.at(-1), { create: true });
+    const w = await fh.createWritable();
+    await w.write(files[name]);
+    await w.close();
+    onProgress?.({ loaded: total, total, file: `Instalando ${++i}/${names.length}` });
+  }
+  await writeText(root, ".ai-image-sdcpp-version", SD_VERSION + "\n");
+  await prepareFolder(root);
+  if (!(await hasProgram(root))) throw new Error("No se pudo instalar sd-server en la carpeta.");
 }
 
 export async function forgetFolder() { try { await kv("readwrite", (s) => s.delete("sdcpp")); } catch {} }
@@ -172,6 +235,15 @@ async function prepareFolder(root) {
     old == null ? `# ${note}\nCOMMANDLINE_ARGS="${args}"\n`
       : old.includes(`--cors-origins ${ORIGIN}`) ? null
       : old.replace(/\s*$/, "") + `\n# ${note}\nCOMMANDLINE_ARGS="$COMMANDLINE_ARGS ${args}"\n`);
+  // Lanzador de un doble clic: arranca el motor y abre la web
+  await writeText(root, "Iniciar AI Image.bat",
+    `@echo off\r\ntitle AI Image Local - motor (deja esta ventana abierta)\r\ncd /d "%~dp0"\r\n` +
+    `start "" "${APP_URL}"\r\ncall start-server.bat\r\necho.\r\necho El motor se ha detenido.\r\npause\r\n`);
+  await writeText(root, "iniciar-ai-image.sh",
+    `#!/bin/sh\n# Arranca el motor de AI Image Local y abre la web. Uso: sh iniciar-ai-image.sh\n` +
+    `cd "$(dirname "$0")"\nchmod +x sd-server sd-cli start-server.sh 2>/dev/null\n` +
+    `xattr -dr com.apple.quarantine . 2>/dev/null\n(sleep 3; xdg-open "${APP_URL}" 2>/dev/null || open "${APP_URL}" 2>/dev/null) &\n` +
+    `exec sh ./start-server.sh\n`);
 }
 
 async function upsert(root, name, fn) {
@@ -235,6 +307,7 @@ export async function modelState(id, detected) {
   }
   const folderReady = !!folder && Object.values(folder).every((f) => f.complete);
   return {
+    program: root ? await hasProgram(root) : null,
     total, have, folder, server, serverReady, folderReady,
     missing: serverReady || folderReady ? 0 : total - have,
     hasFolder: !!(await savedFolder()), folderGranted: !!root,

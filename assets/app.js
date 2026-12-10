@@ -340,6 +340,7 @@ async function pollLocal(now = false) {
   clearTimeout(pollTimer);
   if (!now && document.hidden) { pollTimer = setTimeout(pollLocal, 15000); return; }
   if (!DEMO) state.detected = await L.detect();
+  state.folderName = (await L.savedFolder())?.name || null;
   for (const m of MODELS.filter((m) => m.engine === "local")) {
     try { state.local[m.id] = await L.modelState(m.id, state.detected); } catch {}
   }
@@ -361,6 +362,7 @@ function renderLocal(progress) {
   if (d.state === "ok") { edot.className = "dot ok"; eng.textContent = "stable-diffusion.cpp conectado"; }
   else if (d.state === "blocked") { edot.className = "dot bad"; eng.textContent = "stable-diffusion.cpp está abierto, pero no deja entrar a esta web"; }
   else if (d.state === "error") { edot.className = "dot bad"; eng.textContent = "stable-diffusion.cpp responde con error: " + d.message; }
+  else if (ls?.program) { edot.className = "dot bad"; eng.textContent = `Instalado. Para arrancarlo, doble clic en «${L.launcherName()}» en la carpeta «${state.folderName}»`; }
   else { edot.className = "dot bad"; eng.textContent = "No encuentro stable-diffusion.cpp (cerrado o sin permiso para esta web)"; }
 
   const files = $("lcFiles"), fdot = $("lcFilesDot"), btn = $("lcDlBtn");
@@ -369,20 +371,24 @@ function renderLocal(progress) {
   $("lcDlBox").hidden = true;
   if (dling) {
     fdot.className = "dot busy";
-    files.textContent = "Descargando el modelo en tu carpeta…";
+    files.textContent = state.downloading.kind === "program" ? "Instalando stable-diffusion.cpp en tu carpeta…" : "Descargando el modelo en tu carpeta…";
     showDl("lc", progress || { loaded: ls?.have || 0, total: ls?.total || L.totalSize(m.id) });
     btn.hidden = false; btn.textContent = "Pausar";
   } else if (ls?.serverReady) {
     fdot.className = "dot ok";
     files.textContent = "Modelo listo";
+  } else if (ls?.hasFolder && ls.folderGranted && ls.program === false && d.state !== "ok" && L.canInstallProgram()) {
+    fdot.className = "dot bad";
+    files.textContent = `Falta instalar stable-diffusion.cpp en «${state.folderName}»`;
+    btn.hidden = false; btn.textContent = "Instalarlo todo";
   } else if (ls?.folderReady) {
     fdot.className = "dot busy";
     files.textContent = d.state === "ok" ? "Descargado, pero el motor aún no lo ve" : "Descargado en tu carpeta";
     if (d.state === "ok") { btn.hidden = false; btn.textContent = "Actualizar lista del motor"; }
   } else if (!ls?.hasFolder) {
     fdot.className = "dot bad";
-    files.textContent = `Faltan los archivos (${E.fmtBytes(L.totalSize(m.id))}). Conecta la carpeta del motor para descargarlos.`;
-    btn.hidden = false; btn.textContent = "Configurar y descargar";
+    files.textContent = `Sin instalar · ${E.fmtBytes(L.totalSize(m.id))}`;
+    btn.hidden = false; btn.textContent = "Instalarlo todo";
   } else {
     fdot.className = "dot " + (ls.have > 0 ? "busy" : "bad");
     files.textContent = ls.have > 0
@@ -393,7 +399,16 @@ function renderLocal(progress) {
     btn.textContent = !ls.folderGranted ? "Dar permiso y descargar" : ls.have > 0 ? "Continuar descarga" : `Descargar (${E.fmtBytes(ls.missing)})`;
   }
   btn.disabled = !!state.job || (!!state.downloading && !dling);
-  $("needLocalBtn").textContent = ls?.hasFolder && !ls.folderReady && !btn.hidden ? btn.textContent : "Configurar";
+  $("needLocalBtn").textContent = !btn.hidden && btn.textContent !== "Pausar" ? btn.textContent : "Instalarlo todo";
+  $("needLocalBtn").disabled = !!state.downloading;
+  $("modelSize").textContent = E.fmtBytes(L.totalSize(m.id));
+  $("progSize").textContent = E.fmtBytes(L.programSize() || 33e6);
+  $("launcherName").textContent = L.launcherName();
+  const st = $("needLocalStatus");
+  if (ls?.program && (ls.folderReady || ls.serverReady) && d.state !== "ok") {
+    st.innerHTML = `Todo instalado en «${escapeHtml(state.folderName)}». <strong>Último paso:</strong> haz doble clic en <code class="inline">${escapeHtml(L.launcherName())}</code> dentro de esa carpeta y deja la ventana abierta. La web lo detectará sola.`;
+    st.hidden = false;
+  } else st.hidden = true;
   updateRunState();
 }
 
@@ -406,8 +421,54 @@ async function localButton() {
     await pollLocal(true);
     return;
   }
-  if (!ls?.hasFolder) { openLocalDialog(); return; }
-  await downloadLocal(m.id);
+  await setupAll();
+}
+
+/** Lo hace todo: carpeta → programa → modelo. Solo queda abrir el lanzador. */
+async function setupAll() {
+  if (state.downloading) return;
+  if (!L.canUseFolders()) { openLocalDialog(); return; }
+  let ls = state.local[cur().id];
+  if (!ls?.hasFolder) { if (!(await chooseFolder())) return; }
+  else if (!ls.folderGranted && !(await L.folderAccess(true))) { showError("Necesito permiso para usar la carpeta."); return; }
+  await continueSetup();
+}
+
+async function continueSetup() {
+  await pollLocal(true);
+  let ls = state.local[cur().id];
+  if (ls?.program === false && state.detected.state !== "ok") {
+    if (!L.canInstallProgram()) { openLocalDialog(); return; }
+    if (!(await installSd())) return;
+    await pollLocal(true);
+    ls = state.local[cur().id];
+  }
+  if (!ls?.serverReady && !ls?.folderReady && !(await downloadLocal(cur().id))) return;
+  await pollLocal(true);
+  if (state.detected.state !== "ok") {
+    toast(`Listo. Haz doble clic en «${L.launcherName()}» en la carpeta «${state.folderName}».`);
+    refreshView();
+  }
+}
+
+async function installSd() {
+  showError("");
+  const ctrl = new AbortController();
+  state.downloading = { ctrl, id: cur().id, kind: "program" };
+  renderLocal(); renderModels();
+  try {
+    await L.installProgram({ signal: ctrl.signal, onProgress: (p) => renderLocal(p) });
+    toast("stable-diffusion.cpp instalado y configurado.");
+    return true;
+  } catch (err) {
+    if (err.name === "AbortError" || ctrl.signal.aborted) toast("Instalación cancelada.");
+    else showError("No se pudo instalar stable-diffusion.cpp: " + (err.message || err) +
+      " Puedes descargarlo de GitHub y descomprimirlo en la carpeta (Configurar → opciones).");
+    return false;
+  } finally {
+    state.downloading = null;
+    await pollLocal(true);
+  }
 }
 
 async function downloadLocal(id) {
@@ -466,13 +527,14 @@ async function renderLocalDialog() {
 async function chooseFolder() {
   try {
     const r = await L.pickFolder();
-    toast(r.hasServer ? `Carpeta «${r.name}» conectada y configurada.` : `Carpeta «${r.name}» conectada. No veo sd-server dentro: asegúrate de que es la carpeta donde descomprimiste stable-diffusion.cpp.`);
-    if (state.detected.state === "ok" || state.detected.state === "blocked")
-      toast("Listo. Cierra stable-diffusion.cpp y vuelve a abrirlo con start-server.bat para aplicar la configuración.");
+    toast(`Carpeta «${r.name}» conectada.` + (r.hasServer ? " stable-diffusion.cpp ya está dentro." : ""));
+    await pollLocal(true);
+    return true;
   } catch (err) {
     if (err?.name !== "AbortError") showError("No se pudo conectar la carpeta: " + (err.message || err));
+    await pollLocal(true);
+    return false;
   }
-  await pollLocal(true);
 }
 
 // ---------------------------------------------------------------- modo
@@ -647,12 +709,15 @@ async function run() {
     if (state.downloading) return;
     await pollLocal(true);
     const ls = state.local[m.id];
-    if (state.detected.state !== "ok" && !ls?.hasFolder) { openLocalDialog(); return; }
-    if (!ls?.serverReady && !ls?.folderReady) { if (!(await downloadLocal(m.id))) return; }
+    if (state.detected.state !== "ok" && (!ls?.hasFolder || ls.program === false || (!ls.folderReady && !ls.serverReady))) {
+      await setupAll();
+      if (state.detected.state !== "ok") return;
+    }
+    if (!state.local[m.id]?.serverReady && !state.local[m.id]?.folderReady) { if (!(await downloadLocal(m.id))) return; }
     if (state.detected.state !== "ok") {
       showError(state.detected.state === "blocked"
         ? "stable-diffusion.cpp no deja entrar a esta web. Ciérralo y ábrelo con start-server.bat (la web ya lo configuró), o pulsa Configurar."
-        : "No encuentro stable-diffusion.cpp. Ábrelo con start-server.bat desde su carpeta (si ya estaba abierto, ciérralo y vuelve a abrirlo así) y pulsa otra vez.");
+        : `Falta arrancar el motor: haz doble clic en «${L.launcherName()}» dentro de la carpeta «${state.folderName || "de AI Image"}» y vuelve a pulsar. (Si ya estaba abierto, ciérralo y ábrelo así.)`);
       return;
     }
     if (!state.local[m.id]?.serverReady) {
@@ -957,11 +1022,11 @@ function bind() {
   $("delModel").addEventListener("click", removeModel);
   $("lcDlBtn").addEventListener("click", localButton);
   $("lcSetup").addEventListener("click", openLocalDialog);
-  $("needLocalBtn").addEventListener("click", () => {
-    const ls = state.local[cur().id];
-    if (ls?.hasFolder && !ls.folderReady) localButton(); else openLocalDialog();
+  $("needLocalBtn").addEventListener("click", setupAll);
+  $("needLocalMore").addEventListener("click", openLocalDialog);
+  $("pickFolder").addEventListener("click", async () => {
+    if (await chooseFolder()) { $("localDlg").close(); continueSetup(); }
   });
-  $("pickFolder").addEventListener("click", chooseFolder);
   $("forgetFolder").addEventListener("click", async () => { await L.forgetFolder(); await pollLocal(true); toast("Carpeta olvidada."); });
   $("sdUrlSave").addEventListener("click", () => { L.setUrl($("sdUrl").value.trim() || "http://127.0.0.1:1234"); pollLocal(true); toast("Dirección guardada."); });
   $("localDlg").addEventListener("close", () => { pollLocal(true); refreshView(); });

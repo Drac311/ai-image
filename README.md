@@ -25,17 +25,20 @@ FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit tienen entre 12.000 y 20.000 millon
 
 ### En tu equipo (FLUX.1 dev, Kontext, Qwen-Image-Edit)
 
-1. **Descarga stable-diffusion.cpp** desde [sus versiones en GitHub](https://github.com/leejet/stable-diffusion.cpp/releases/latest) y descomprímelo en una carpeta:
-   - **Windows con NVIDIA:** el zip que acaba en `win-cuda12-x64.zip` y también `cudart-sd-bin-win-cu12-x64.zip`, descomprimidos en la misma carpeta.
-   - **Windows con AMD o Intel:** el que acaba en `win-vulkan-x64.zip`.
-   - **Linux o Mac:** el zip de tu sistema.
-2. En la web, elige uno de los modelos grandes, pulsa **Configurar** y luego **Elegir carpeta**, y selecciona esa carpeta. La web:
-   - crea `models/diffusion_models`, `models/text_encoders` y `models/vae`;
-   - escribe `start-server.local.bat` y `start-server.local.sh`, que configuran el lanzador oficial para que acepte esta web.
-3. Pulsa **Descargar**. La web descarga los archivos del modelo directamente en esa carpeta, con pausa y reanudación.
-4. **Abre el motor** con `start-server.bat` (doble clic) o `./start-server.sh`, y deja la ventana abierta. La web lo detecta sola y el modelo aparece como "Listo en tu equipo".
+La web lo instala todo. Elige uno de los modelos grandes y pulsa **Instalarlo todo**:
 
-Si Chrome pregunta si la web puede acceder a dispositivos de tu **red local**, acepta: es como habla con stable-diffusion.cpp en tu PC.
+1. **Elige una carpeta** de tu PC, por ejemplo una nueva llamada `AI Image`. En ella la web:
+   - instala stable-diffusion.cpp: la versión oficial con Vulkan (vale para NVIDIA, AMD e Intel), servida desde este repositorio;
+   - lo deja configurado para aceptar esta web;
+   - crea el lanzador `Iniciar AI Image.bat` (Windows) o `iniciar-ai-image.sh` (Linux).
+2. **La web descarga el modelo** en `models/` de esa carpeta, con pausa y reanudación.
+3. **Haz doble clic en `Iniciar AI Image.bat`** y deja la ventana abierta. La web lo detecta sola. En Linux, ejecuta `sh iniciar-ai-image.sh`.
+
+El paso 3 es lo único que no puede hacer la web: ningún navegador puede abrir un programa en tu PC, por seguridad. Un archivo HTML guardado en tu equipo tampoco, porque se abre en el mismo navegador con las mismas reglas.
+
+Si Chrome pregunta si la web puede acceder a dispositivos de tu **red local**, acepta: es como habla con stable-diffusion.cpp en tu PC. Si Windows avisa de que el lanzador es de un editor desconocido, pulsa *Más información → Ejecutar de todas formas*.
+
+En Mac no hay instalación automática. Descarga stable-diffusion.cpp desde [GitHub](https://github.com/leejet/stable-diffusion.cpp/releases/latest), descomprímelo en la carpeta y usa `sh iniciar-ai-image.sh`. Con NVIDIA, la versión CUDA de GitHub es más rápida: descomprímela en la misma carpeta y la web la usará igual.
 
 Para conectar la carpeta hace falta Chrome o Edge. En otros navegadores, arranca el motor a mano con:
 
@@ -100,12 +103,14 @@ Con `?demo` (`http://localhost:8000/?demo`), el motor del navegador se simula, s
 | `assets/local.js` | Motor de tu equipo: detección de stable-diffusion.cpp, carpeta, descargas y trabajos (API `/sdcpp/v1`) |
 | `assets/engine-demo.js` | Motor simulado (`?demo`) |
 | `vendor/flux-klein.js/` | Copia de [flux-klein.js](https://www.npmjs.com/package/flux-klein.js) 0.7.0 |
+| `vendor/sdcpp/` | stable-diffusion.cpp oficial (Windows y Linux, Vulkan), para instalarlo desde la web |
+| `vendor/fflate/` | Descompresión de zip en el navegador ([fflate](https://github.com/101arrowz/fflate), MIT) |
 | `coi-serviceworker.min.js` | Aislamiento entre orígenes en GitHub Pages, para usar varios hilos (modificado para no interceptar peticiones externas) |
 
 ## Licencias y créditos
 
 - Código de este proyecto: MIT.
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp): MIT.
-- [flux-klein.js](https://www.npmjs.com/package/flux-klein.js): MIT. [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker): MIT.
+- [flux-klein.js](https://www.npmjs.com/package/flux-klein.js), [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) y [fflate](https://github.com/101arrowz/fflate): MIT.
 - FLUX.2 Klein 4B y Qwen-Image-Edit: Apache 2.0.
 - FLUX.1 [dev] y FLUX.1 Kontext [dev]: [licencia no comercial de FLUX.1 \[dev\]](https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/main/LICENSE.md).
