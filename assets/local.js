@@ -5,6 +5,7 @@
 //   FLUX.1 [dev]          GGUF Q8_0 (8 bits, el equivalente a FP8)
 //   FLUX.1 Kontext [dev]  GGUF Q8_0 (8 bits)
 //   Qwen-Image-Edit       GGUF Q4_K_M (4 bits, el equivalente a NF4)
+//   Chroma1-HD            GGUF Q8_0 (8 bits), sin censura y con CFG real + prompt negativo
 
 const HF = (repo, path) => `https://huggingface.co/${repo}/resolve/main/${path}`;
 
@@ -19,6 +20,8 @@ const FILES = {
   "qwen-vl-q4": { rel: "text_encoders/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf", size: 4683072512, url: HF("mradermacher/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf") },
   "qwen-vl-mmproj": { rel: "text_encoders/Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf", size: 1354162912, url: HF("mradermacher/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf") },
   "qwen-vae": { rel: "vae/qwen_image_vae.safetensors", size: 253806246, url: HF("Comfy-Org/Qwen-Image_ComfyUI", "split_files/vae/qwen_image_vae.safetensors") },
+  // Chroma1-HD reutiliza el T5 y el VAE de FLUX, así que solo hay que bajar el modelo en sí.
+  "chroma-q8": { rel: "diffusion_models/Chroma1-HD-Q8_0.gguf", size: 9735409824, url: HF("silveroxides/Chroma1-HD-GGUF", "Chroma1-HD-Q8_0.gguf") },
 };
 
 // Por cada modelo: receta de sd-server, y por cada pieza el archivo que descargamos y cómo
@@ -53,6 +56,18 @@ export const MODELS = {
       vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) },
     },
     defaults: { steps: 20, guidance: 4 },
+    cfgKey: "txt_cfg",
+  },
+  "chroma": {
+    recipe: "chroma",
+    slots: {
+      diffusion_model: { file: "chroma-q8", cat: "diffusion_models", match: (n) => /chroma/i.test(n) && !/radiance/i.test(n) },
+      t5xxl: { file: "t5-fp8", cat: "text_encoders", match: (n) => /t5/i.test(n) },
+      vae: { file: "flux-vae", cat: "vae", match: (n) => /^(ae|flux.*vae|flux.*ae)\b|^ae\./i.test(n.split("/").pop()) },
+    },
+    defaults: { steps: 26, guidance: 3 },
+    // Chroma no usa la guía destilada de FLUX: lleva CFG de verdad, así que el prompt negativo sí funciona.
+    cfgKey: "txt_cfg",
   },
 };
 
@@ -440,7 +455,7 @@ export async function run(id, { prompt, negative, width, height, steps, seed, gu
     width, height,
     seed,
     ref_images: reference ? [await toDataUrl(reference)] : [],
-    sample_params: { sample_steps: steps, guidance: id === "qwen-edit" ? { txt_cfg: guidance } : { distilled_guidance: guidance } },
+    sample_params: { sample_steps: steps, guidance: { [m.cfgKey || "distilled_guidance"]: guidance } },
     model: { recipe, models },
     output_format: "png",
   };

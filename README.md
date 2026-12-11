@@ -10,6 +10,7 @@ Genera y edita imágenes con IA desde una sola web, sin cuentas y sin enviar tus
 | FLUX.1 [dev] · Q8 (8 bits) | En tu equipo (stable-diffusion.cpp) | Máxima calidad creando desde texto | 18 GB |
 | FLUX.1 Kontext [dev] · Q8 (8 bits) | En tu equipo | Editar con instrucciones conservando personajes y estilo | 18 GB (comparte 5,5 GB con FLUX.1 dev) |
 | Qwen-Image-Edit · Q4 (4 bits) | En tu equipo | Edición precisa; muy bueno con texto dentro de la imagen | 19 GB |
+| Chroma1-HD · Q8 (8 bits) | En tu equipo | Crear desde texto sin censura, con CFG real y prompt negativo | 15 GB (comparte 5,2 GB con FLUX.1 dev) |
 
 ## Por qué hay dos motores
 
@@ -23,7 +24,7 @@ FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit tienen entre 12.000 y 20.000 millon
 2. La web detecta si el modelo ya está guardado en el navegador. Si no lo está, lo descarga una vez (se puede pausar y reanudar).
 3. Genera o edita.
 
-### En tu equipo (FLUX.1 dev, Kontext, Qwen-Image-Edit)
+### En tu equipo (FLUX.1 dev, Kontext, Qwen-Image-Edit, Chroma)
 
 La web lo instala todo. Elige uno de los modelos grandes y pulsa **Instalarlo todo**:
 
@@ -63,8 +64,22 @@ start-server.bat --cors-origins https://drac311.github.io --offload-to-cpu --dif
 | Qwen-Image-Edit | `diffusion_models/Qwen_Image_Edit-Q4_K_M.gguf` | [QuantStack/Qwen-Image-Edit-GGUF](https://huggingface.co/QuantStack/Qwen-Image-Edit-GGUF) |
 | Qwen-Image-Edit | `text_encoders/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf`, `text_encoders/Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf` | [mradermacher/Qwen2.5-VL-7B-Instruct-GGUF](https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF) |
 | Qwen-Image-Edit | `vae/qwen_image_vae.safetensors` | [Comfy-Org/Qwen-Image_ComfyUI](https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI) |
+| Chroma1-HD | `diffusion_models/Chroma1-HD-Q8_0.gguf` | [silveroxides/Chroma1-HD-GGUF](https://huggingface.co/silveroxides/Chroma1-HD-GGUF) |
 
 Las cuantizaciones elegidas son las equivalentes en GGUF a lo que pedías. Q8_0 son 8 bits, como FP8, y es lo que mejor funciona en stable-diffusion.cpp. Q4_K_M son 4 bits, como NF4.
+
+Chroma1-HD reutiliza el T5 y el VAE de FLUX, así que si ya tienes FLUX.1 dev instalado solo baja su propio archivo (9,7 GB).
+
+## Chroma1-HD: lo que cambia respecto a FLUX.1 dev
+
+Chroma es una reconstrucción de FLUX.1-schnell hecha por [lodestones](https://huggingface.co/lodestones/Chroma1-HD): 8.900 millones de parámetros, licencia Apache 2.0, y reentrenada sobre un conjunto de datos sin filtrar para recuperar los conceptos (sobre todo de anatomía y de estilo artístico) que FLUX dev nunca vio durante su entrenamiento.
+
+Dos diferencias prácticas en la web:
+
+- **Prompt negativo.** FLUX dev usa guía destilada, donde el prompt negativo no hace nada. Chroma lleva CFG de verdad, así que el campo «Prompt negativo» de los ajustes avanzados sí tiene efecto. Es la forma habitual de quitar manos deformes, marcas de agua o texto basura.
+- **Más pasos, menos guía.** Lo recomendado son 26 pasos y guía 3, en lugar de los 20 pasos y guía 3,5 de FLUX dev.
+
+Si notas artefactos en los bordes, puedes añadir `--model-args chroma_use_dit_mask=false` a `COMMANDLINE_ARGS` en `start-server.local.bat`. Por defecto la web no lo pone, porque la receta oficial de stable-diffusion.cpp para Chroma1-HD no lo necesita.
 
 ### ¿Ya tienes modelos descargados?
 
@@ -112,5 +127,5 @@ Con `?demo` (`http://localhost:8000/?demo`), el motor del navegador se simula, s
 - Código de este proyecto: MIT.
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp): MIT.
 - [flux-klein.js](https://www.npmjs.com/package/flux-klein.js), [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) y [fflate](https://github.com/101arrowz/fflate): MIT.
-- FLUX.2 Klein 4B y Qwen-Image-Edit: Apache 2.0.
+- FLUX.2 Klein 4B, Qwen-Image-Edit y Chroma1-HD: Apache 2.0.
 - FLUX.1 [dev] y FLUX.1 Kontext [dev]: [licencia no comercial de FLUX.1 \[dev\]](https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/main/LICENSE.md).

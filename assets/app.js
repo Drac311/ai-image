@@ -57,7 +57,9 @@ const MODELS = [
   { id: "flux-kontext", name: "FLUX.1 Kontext [dev]", short: "Kontext", engine: "local", quant: "Q8 · 8 bits", modes: ["edit", "generate"],
     desc: "Edita con instrucciones manteniendo personajes y estilo.", steps: [8, 50, 20], guidance: [1, 8, 2.5] },
   { id: "qwen-edit", name: "Qwen-Image-Edit", short: "Qwen Edit", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
-    desc: "Edición precisa; muy bueno cambiando texto dentro de la imagen.", steps: [8, 50, 20], guidance: [1, 8, 4] },
+    desc: "Edición precisa; muy bueno cambiando texto dentro de la imagen.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
+  { id: "chroma", name: "Chroma1-HD", short: "Chroma", engine: "local", quant: "Q8 · 8 bits", modes: ["generate"],
+    desc: "Sin censura: reaprende la anatomía y los estilos que FLUX dev no llegó a entrenar.", steps: [10, 50, 26], guidance: [1, 8, 3], negative: true },
 ];
 const modelById = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
 
@@ -245,6 +247,8 @@ function applyModel() {
     g.value = store.get("guidance:" + m.id, m.guidance[2]);
     $("guidanceOut").textContent = Number(g.value).toFixed(1);
   }
+  $("negativeField").hidden = !m.negative;
+  if (m.negative) $("negative").value = store.get("negative:" + m.id, "");
   if (state.support) fillSizes();
   if (m.engine === "local") renderLocal();
   applyMode();
@@ -701,8 +705,12 @@ async function run() {
   if (edit && !state.input) { toast("Sube la imagen que quieres editar."); $("drop").focus(); return; }
   if (!prompt) { toast(edit ? "Escribe qué quieres cambiar." : "Escribe una descripción."); $("prompt").focus(); return; }
 
+  const negative = m.negative ? $("negative").value.trim() : "";
+  if (m.negative) store.set("negative:" + m.id, negative);
+
   // Traducción al inglés (Chrome, en el dispositivo). Se prepara durante el clic.
   const translating = $("translate").checked ? toEnglish(prompt).catch(() => null) : Promise.resolve(null);
+  const translatingNeg = $("translate").checked && negative ? toEnglish(negative).catch(() => null) : Promise.resolve(null);
 
   if (m.engine === "browser") {
     if (state.support?.reason || state.downloading) return;
@@ -745,13 +753,15 @@ async function run() {
 
   const english = await translating;
   const promptUsed = english && english.trim() && english.trim() !== prompt ? english.trim() : prompt;
+  const englishNeg = await translatingNeg;
+  const negativeUsed = englishNeg && englishNeg.trim() ? englishNeg.trim() : negative;
   const meta = { mode: state.mode, model: m.id, prompt, promptUsed, width, height, steps, size: $("size").value, inputBlob: reference };
 
   try {
     const out = m.engine === "browser"
       ? await E.run({ prompt: promptUsed, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onKleinEvent })
-      : await L.run(m.id, { prompt: promptUsed, width, height, steps, seed, guidance, reference, signal: ctrl.signal,
-          detected: state.detected, onEvent: (p) => setProgress(p) });
+      : await L.run(m.id, { prompt: promptUsed, negative: negativeUsed, width, height, steps, seed, guidance, reference,
+          signal: ctrl.signal, detected: state.detected, onEvent: (p) => setProgress(p) });
     const elapsed = (performance.now() - state.job.t0) / 1000;
     const item = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
