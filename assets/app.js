@@ -58,8 +58,11 @@ const MODELS = [
     desc: "Edita con instrucciones manteniendo personajes y estilo.", steps: [8, 50, 20], guidance: [1, 8, 2.5] },
   { id: "qwen-edit", name: "Qwen-Image-Edit", short: "Qwen Edit", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
     desc: "Edición precisa; muy bueno cambiando texto dentro de la imagen.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
-  { id: "chroma", name: "Chroma1-HD", short: "Chroma", engine: "local", quant: "Q8 · 8 bits", modes: ["generate"],
-    desc: "Sin censura: reaprende la anatomía y los estilos que FLUX dev no llegó a entrenar.", steps: [10, 50, 26], guidance: [1, 8, 3], negative: true },
+  { id: "chroma", name: "Chroma1-HD", short: "Chroma", engine: "local", quant: "Q8 · 8 bits", modes: ["generate", "edit"],
+    desc: "Sin censura: reaprende la anatomía y los estilos que FLUX dev no llegó a entrenar.", steps: [10, 50, 26], guidance: [1, 8, 3],
+    negative: true, editMode: "img2img", strength: [0.2, 0.95, 0.6] },
+  { id: "qwen-edit-ablit", name: "Qwen-Image-Edit sin censura", short: "Qwen sin censura", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
+    desc: "El mismo Qwen Edit, con el codificador abliterado: no reinterpreta ni suaviza lo que le pides.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
 ];
 const modelById = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
 
@@ -75,6 +78,13 @@ const EXAMPLES = {
     "Conviértelo en una acuarela suave",
     "Ponle gafas de sol y una chaqueta de cuero",
     "Haz que sea de noche con luces de neón",
+  ],
+  // img2img: se describe el resultado completo, no la orden.
+  repaint: [
+    "La misma escena pintada al óleo, pinceladas gruesas",
+    "La misma persona, retrato de estudio en blanco y negro",
+    "La misma composición como ilustración de anime",
+    "La misma escena de noche, iluminada por neones",
   ],
 };
 
@@ -249,6 +259,12 @@ function applyModel() {
   }
   $("negativeField").hidden = !m.negative;
   if (m.negative) $("negative").value = store.get("negative:" + m.id, "");
+  if (m.strength) {
+    const s = $("strength");
+    s.min = m.strength[0]; s.max = m.strength[1];
+    s.value = store.get("strength:" + m.id, m.strength[2]);
+    $("strengthOut").textContent = Number(s.value).toFixed(2);
+  }
   if (state.support) fillSizes();
   if (m.engine === "local") renderLocal();
   applyMode();
@@ -553,12 +569,18 @@ function setMode(mode) {
 
 function applyMode() {
   const edit = state.mode === "edit";
+  const m = cur();
+  // img2img no entiende órdenes: hay que describir el resultado, no el cambio.
+  const repaint = edit && m.editMode === "img2img";
   $("tabGen").setAttribute("aria-selected", String(!edit));
   $("tabEdit").setAttribute("aria-selected", String(edit));
   $("inputBlock").hidden = !edit;
-  $("cropHint").hidden = cur().engine !== "browser";
-  $("promptLabel").textContent = edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
-  $("prompt").placeholder = edit
+  $("cropHint").hidden = m.engine !== "browser";
+  $("strengthField").hidden = !(edit && m.strength);
+  $("promptLabel").textContent = repaint ? "Describe la imagen que quieres" : edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
+  $("prompt").placeholder = repaint
+    ? "Retrato al óleo de la misma persona, luz cálida de estudio"
+    : edit
     ? "Cambia el cielo por una tormenta eléctrica, deja a la persona igual"
     : "Un faro en un acantilado al atardecer, fotografía analógica, grano fino";
   $("runBtn").textContent = edit ? "Editar imagen" : "Generar imagen";
@@ -575,7 +597,8 @@ function applyMode() {
 function renderChips() {
   const wrap = $("chips");
   wrap.innerHTML = "";
-  for (const text of EXAMPLES[state.mode]) {
+  const key = state.mode === "edit" && cur().editMode === "img2img" ? "repaint" : state.mode;
+  for (const text of EXAMPLES[key]) {
     const c = document.createElement("button");
     c.type = "button";
     c.className = "chip";
@@ -743,6 +766,7 @@ async function run() {
   let [width, height] = $("size").value.split("x").map(Number);
   if (edit && m.engine === "local") [width, height] = editSize(state.input.w, state.input.h);
   const guidance = m.guidance ? Number($("guidance").value) : undefined;
+  const strength = edit && m.strength ? Number($("strength").value) : undefined;
 
   const ctrl = new AbortController();
   state.job = { ctrl, steps, runStart: null, firstFraction: 0, t0: performance.now() };
@@ -760,7 +784,7 @@ async function run() {
   try {
     const out = m.engine === "browser"
       ? await E.run({ prompt: promptUsed, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onKleinEvent })
-      : await L.run(m.id, { prompt: promptUsed, negative: negativeUsed, width, height, steps, seed, guidance, reference,
+      : await L.run(m.id, { prompt: promptUsed, negative: negativeUsed, width, height, steps, seed, guidance, strength, reference,
           signal: ctrl.signal, detected: state.detected, onEvent: (p) => setProgress(p) });
     const elapsed = (performance.now() - state.job.t0) / 1000;
     const item = {
@@ -1045,6 +1069,7 @@ function bind() {
 
   $("steps").addEventListener("input", () => { $("stepsOut").textContent = $("steps").value; store.set("steps:" + cur().id, Number($("steps").value)); });
   $("guidance").addEventListener("input", () => { $("guidanceOut").textContent = Number($("guidance").value).toFixed(1); store.set("guidance:" + cur().id, Number($("guidance").value)); });
+  $("strength").addEventListener("input", () => { $("strengthOut").textContent = Number($("strength").value).toFixed(2); store.set("strength:" + cur().id, Number($("strength").value)); });
   $("size").addEventListener("change", () => store.set("size", $("size").value));
   $("translate").addEventListener("change", () => store.set("translate", $("translate").checked));
   $("seedRandom").addEventListener("click", () => { $("seed").value = ""; toast("Semilla aleatoria."); });

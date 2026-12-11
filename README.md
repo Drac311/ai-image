@@ -10,7 +10,8 @@ Genera y edita imágenes con IA desde una sola web, sin cuentas y sin enviar tus
 | FLUX.1 [dev] · Q8 (8 bits) | En tu equipo (stable-diffusion.cpp) | Máxima calidad creando desde texto | 18 GB |
 | FLUX.1 Kontext [dev] · Q8 (8 bits) | En tu equipo | Editar con instrucciones conservando personajes y estilo | 18 GB (comparte 5,5 GB con FLUX.1 dev) |
 | Qwen-Image-Edit · Q4 (4 bits) | En tu equipo | Edición precisa; muy bueno con texto dentro de la imagen | 19 GB |
-| Chroma1-HD · Q8 (8 bits) | En tu equipo | Crear desde texto sin censura, con CFG real y prompt negativo | 15 GB (comparte 5,2 GB con FLUX.1 dev) |
+| Chroma1-HD · Q8 (8 bits) | En tu equipo | Crear y repintar sin censura, con CFG real y prompt negativo | 15 GB (comparte 5,2 GB con FLUX.1 dev) |
+| Qwen-Image-Edit sin censura · Q4 (4 bits) | En tu equipo | Editar por instrucciones sin que el codificador las suavice | 19 GB (comparte 14,7 GB con Qwen-Image-Edit) |
 
 ## Por qué hay dos motores
 
@@ -65,6 +66,7 @@ start-server.bat --cors-origins https://drac311.github.io --offload-to-cpu --dif
 | Qwen-Image-Edit | `text_encoders/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf`, `text_encoders/Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf` | [mradermacher/Qwen2.5-VL-7B-Instruct-GGUF](https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF) |
 | Qwen-Image-Edit | `vae/qwen_image_vae.safetensors` | [Comfy-Org/Qwen-Image_ComfyUI](https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI) |
 | Chroma1-HD | `diffusion_models/Chroma1-HD-Q8_0.gguf` | [silveroxides/Chroma1-HD-GGUF](https://huggingface.co/silveroxides/Chroma1-HD-GGUF) |
+| Qwen-Image-Edit sin censura | `text_encoders/Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf` | [mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF](https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF) |
 
 Las cuantizaciones elegidas son las equivalentes en GGUF a lo que pedías. Q8_0 son 8 bits, como FP8, y es lo que mejor funciona en stable-diffusion.cpp. Q4_K_M son 4 bits, como NF4.
 
@@ -80,6 +82,20 @@ Dos diferencias prácticas en la web:
 - **Más pasos, menos guía.** Lo recomendado son 26 pasos y guía 3, en lugar de los 20 pasos y guía 3,5 de FLUX dev.
 
 Si notas artefactos en los bordes, puedes añadir `--model-args chroma_use_dit_mask=false` a `COMMANDLINE_ARGS` en `start-server.local.bat`. Por defecto la web no lo pone, porque la receta oficial de stable-diffusion.cpp para Chroma1-HD no lo necesita.
+
+## Las dos formas de editar
+
+No son lo mismo y conviene saber cuál usar.
+
+**Por instrucciones** (FLUX.1 Kontext, Qwen-Image-Edit): le dices *qué cambiar* («ponle gafas de sol») y el modelo deja el resto igual. La imagen entra como referencia.
+
+**Repintando** (Chroma, pestaña «Editar»): no entiende órdenes. Describes *la imagen completa que quieres* y el modelo repinta la tuya guiándose por esa descripción. El control está en «Fuerza del cambio»: por debajo de 0,4 casi no cambia nada, 0,6 es el equilibrio, y por encima de 0,8 ya se parece poco al original. Es la única forma de editar sin censura a nivel de pesos, porque Chroma sí conoce lo que los otros no aprendieron.
+
+### Por qué hay un Qwen-Image-Edit «sin censura»
+
+En Qwen-Image-Edit la instrucción no la lee el modelo de difusión: la interpreta Qwen2.5-VL, que es un LLM de verdad y por tanto sí puede negarse o reescribir lo que le pides en algo más suave. Esa variante usa el mismo modelo de difusión, el mismo VAE y el mismo mmproj, y solo cambia ese codificador por la versión abliterada de [huihui-ai](https://huggingface.co/huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated). Como la abliteración solo toca la parte de texto y no la de visión, el mmproj es el mismo archivo: si ya tienes Qwen-Image-Edit, solo baja 4,7 GB.
+
+Ojo con lo que esto sí y no arregla: hace que la instrucción llegue tal cual, pero los pesos de difusión siguen siendo los oficiales, entrenados con datos filtrados. Si le pides algo que ese modelo nunca vio, lo intentará y lo hará mal. Para eso está Chroma.
 
 ### ¿Ya tienes modelos descargados?
 

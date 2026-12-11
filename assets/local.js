@@ -22,7 +22,12 @@ const FILES = {
   "qwen-vae": { rel: "vae/qwen_image_vae.safetensors", size: 253806246, url: HF("Comfy-Org/Qwen-Image_ComfyUI", "split_files/vae/qwen_image_vae.safetensors") },
   // Chroma1-HD reutiliza el T5 y el VAE de FLUX, así que solo hay que bajar el modelo en sí.
   "chroma-q8": { rel: "diffusion_models/Chroma1-HD-Q8_0.gguf", size: 9735409824, url: HF("silveroxides/Chroma1-HD-GGUF", "Chroma1-HD-Q8_0.gguf") },
+  // Codificador de Qwen-Image-Edit sin censura. La abliteración solo toca la parte de texto,
+  // así que el mmproj (la parte que mira la imagen) es el mismo y no hace falta bajarlo otra vez.
+  "qwen-vl-ablit-q4": { rel: "text_encoders/Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf", size: 4683073952, url: HF("mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF", "Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf") },
 };
+
+const RE_ABLIT = /abliterated|ablit|uncensored/i;
 
 // Por cada modelo: receta de sd-server, y por cada pieza el archivo que descargamos y cómo
 // reconocer uno equivalente que ya tengas (otra cuantización, de ComfyUI, etc.).
@@ -51,7 +56,20 @@ export const MODELS = {
     recipe: "qwen-image-edit",
     slots: {
       diffusion_model: { file: "qwen-edit-q4", cat: "diffusion_models", match: (n) => /qwen.?image.?edit/i.test(n) },
-      llm: { file: "qwen-vl-q4", cat: "text_encoders", match: (n) => /qwen.?2\.?5.?vl/i.test(n) && !/mmproj/i.test(n) },
+      llm: { file: "qwen-vl-q4", cat: "text_encoders", match: (n) => /qwen.?2\.?5.?vl/i.test(n) && !/mmproj/i.test(n) && !RE_ABLIT.test(n) },
+      llm_vision: { file: "qwen-vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && /qwen/i.test(n) },
+      vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) },
+    },
+    defaults: { steps: 20, guidance: 4 },
+    cfgKey: "txt_cfg",
+  },
+  // Mismo modelo de difusión que el anterior, pero con el codificador sin censura: lo que cambia
+  // es quién interpreta la instrucción, porque Qwen2.5-VL sí es un LLM y sí puede negarse.
+  "qwen-edit-ablit": {
+    recipe: "qwen-image-edit",
+    slots: {
+      diffusion_model: { file: "qwen-edit-q4", cat: "diffusion_models", match: (n) => /qwen.?image.?edit/i.test(n) },
+      llm: { file: "qwen-vl-ablit-q4", cat: "text_encoders", match: (n) => /qwen.?2\.?5.?vl/i.test(n) && !/mmproj/i.test(n) && RE_ABLIT.test(n) },
       llm_vision: { file: "qwen-vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && /qwen/i.test(n) },
       vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) },
     },
@@ -68,6 +86,9 @@ export const MODELS = {
     defaults: { steps: 26, guidance: 3 },
     // Chroma no usa la guía destilada de FLUX: lleva CFG de verdad, así que el prompt negativo sí funciona.
     cfgKey: "txt_cfg",
+    // Chroma no entiende instrucciones ("ponle gafas"): repinta la imagen entera guiándose por el
+    // prompt, y la fuerza decide cuánto se aleja del original. Eso es img2img, no edición por orden.
+    editMode: "img2img",
   },
 };
 
@@ -435,7 +456,7 @@ const STAGES = {
   vae_decode: "Decodificando la imagen…", encoding: "Guardando la imagen…", upscaling: "Ampliando…",
 };
 
-export async function run(id, { prompt, negative, width, height, steps, seed, guidance, reference, signal, onEvent, detected }) {
+export async function run(id, { prompt, negative, width, height, steps, seed, guidance, strength, reference, signal, onEvent, detected }) {
   const m = MODELS[id];
   const files = detected?.files || (await detect()).files || [];
   const models = pickFromServer(id, files);
@@ -443,18 +464,23 @@ export async function run(id, { prompt, negative, width, height, steps, seed, gu
   if (missing.length) throw new Error(`stable-diffusion.cpp no encuentra todos los archivos del modelo (falta: ${missing.join(", ")}). Descárgalos desde la web o pulsa «Actualizar».`);
 
   let recipe = m.recipe;
-  if (id === "qwen-edit") {
+  if (m.recipe === "qwen-image-edit") {
     const n = models.diffusion_model;
     if (/2511/.test(n)) recipe = "qwen-image-edit-2511";
     else if (/2509/.test(n)) recipe = "qwen-image-edit-2509";
   }
 
+  // Kontext y Qwen reciben la imagen como referencia de una instrucción; Chroma la recibe como
+  // punto de partida que repinta (img2img), y ahí la fuerza es lo que decide cuánto cambia.
+  const img2img = m.editMode === "img2img";
+  const refUrl = reference ? await toDataUrl(reference) : null;
   const body = {
     prompt,
     negative_prompt: negative || "",
     width, height,
     seed,
-    ref_images: reference ? [await toDataUrl(reference)] : [],
+    ref_images: refUrl && !img2img ? [refUrl] : [],
+    ...(refUrl && img2img ? { init_image: refUrl, strength } : {}),
     sample_params: { sample_steps: steps, guidance: { [m.cfgKey || "distilled_guidance"]: guidance } },
     model: { recipe, models },
     output_format: "png",

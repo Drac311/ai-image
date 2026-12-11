@@ -9,7 +9,7 @@
   <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
-  <link rel="stylesheet" href="assets/styles.css?v=9">
+  <link rel="stylesheet" href="assets/styles.css?v=10">
 </head>
 <body>
   <header class="topbar">
@@ -119,6 +119,11 @@
           <label class="label" for="negative">Prompt negativo</label>
           <textarea id="negative" rows="2" placeholder="borroso, manos deformes, marca de agua"></textarea>
           <span class="hint-left">Lo que no quieres ver. Solo funciona en los modelos con guía CFG real (Chroma y Qwen Edit).</span>
+        </div>
+        <div class="field" id="strengthField" hidden>
+          <div class="row-between"><label class="label" for="strength">Fuerza del cambio</label><output id="strengthOut"></output></div>
+          <input id="strength" type="range" min="0.2" max="0.95" step="0.05" value="0.6">
+          <span class="hint-left" id="strengthHint">Bajo respeta la foto original; alto la repinta casi entera.</span>
         </div>
         <div class="field" id="sizeField">
           <label class="label" for="size">Tamaño</label>
@@ -279,7 +284,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v9 · 11 dic 2026, 17:30</div>
-  <script type="module" src="assets/app.js?v=9"></script>
+  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v10 · 11 dic 2026, 17:55</div>
+  <script type="module" src="assets/app.js?v=10"></script>
 </body>
 </html>
