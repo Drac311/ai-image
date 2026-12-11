@@ -9,7 +9,7 @@
   <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
-  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="assets/styles.css?v=8">
 </head>
 <body>
   <header class="topbar">
@@ -274,6 +274,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="assets/app.js"></script>
+  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v8 · 11 dic 2026, 16:40</div>
+  <script type="module" src="assets/app.js?v=8"></script>
 </body>
 </html>

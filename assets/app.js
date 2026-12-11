@@ -5,8 +5,10 @@
  *    que la web detecta sola y al que descarga los modelos en su carpeta.
  * El historial se guarda en IndexedDB. */
 const DEMO = new URLSearchParams(location.search).has("demo");
-const E = await import(DEMO ? "./engine-demo.js" : "./engine.js");
-const L = await import("./local.js");
+// Versión de la web (la misma que se ve en la esquina): evita que el navegador mezcle archivos de versiones distintas
+const V = new URL(import.meta.url).search;
+const E = await import((DEMO ? "./engine-demo.js" : "./engine.js") + V);
+const L = await import("./local.js" + V);
 
 const $ = (id) => document.getElementById(id);
 
