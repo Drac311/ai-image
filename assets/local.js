@@ -158,9 +158,12 @@ export async function folderAccess(ask = false) {
   return p === "granted" ? h : null;
 }
 
-/** ¿Hay un sd-server en la carpeta? */
+const PROGRAM_ZIP = "sd-cpp.zip";
+
+/** ¿Está stable-diffusion.cpp en la carpeta? (descomprimido, o su zip listo para que el lanzador lo descomprima) */
 async function hasProgram(root) {
-  for await (const [name, h] of root.entries()) if (h.kind === "file" && /^sd-server(\.exe)?$/i.test(name)) return true;
+  for await (const [name, h] of root.entries())
+    if (h.kind === "file" && (/^sd-server(\.exe)?$/i.test(name) || name === PROGRAM_ZIP)) return true;
   return false;
 }
 
@@ -194,23 +197,41 @@ export async function installProgram({ onProgress, signal } = {}) {
   const zip = new Uint8Array(loaded);
   let o = 0;
   for (const c of chunks) { zip.set(c, o); o += c.byteLength; }
-  const { unzipSync } = await import("../vendor/fflate/fflate.js");
-  const files = unzipSync(zip);
-  const names = Object.keys(files).filter((n) => !n.endsWith("/"));
-  let i = 0;
-  for (const name of names) {
-    if (signal?.aborted) throw Object.assign(new Error("Cancelado"), { name: "AbortError" });
-    const parts = name.split("/");
-    const dir = await dirAt(root, parts.slice(0, -1));
-    const fh = await dir.getFileHandle(parts.at(-1), { create: true });
+
+  // En Windows, Chrome no deja que una web cree .exe ni .dll. Se guarda el zip oficial y el lanzador
+  // («Iniciar AI Image.bat») lo descomprime la primera vez con tar, que viene con Windows.
+  let extracted = false;
+  if (platform() !== "win") {
+    try {
+      const { unzipSync } = await import("../vendor/fflate/fflate.js");
+      const files = unzipSync(zip);
+      const names = Object.keys(files).filter((n) => !n.endsWith("/"));
+      let i = 0;
+      for (const name of names) {
+        if (signal?.aborted) throw Object.assign(new Error("Cancelado"), { name: "AbortError" });
+        const parts = name.split("/");
+        const dir = await dirAt(root, parts.slice(0, -1));
+        const fh = await dir.getFileHandle(parts.at(-1), { create: true });
+        const w = await fh.createWritable();
+        await w.write(files[name]);
+        await w.close();
+        onProgress?.({ loaded: total, total, file: `Instalando ${++i}/${names.length}` });
+      }
+      extracted = true;
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+      // Este navegador no deja crear algún archivo: el lanzador descomprimirá el zip
+    }
+  }
+  if (!extracted) {
+    const fh = await root.getFileHandle(PROGRAM_ZIP, { create: true });
     const w = await fh.createWritable();
-    await w.write(files[name]);
+    await w.write(zip);
     await w.close();
-    onProgress?.({ loaded: total, total, file: `Instalando ${++i}/${names.length}` });
   }
   await writeText(root, ".ai-image-sdcpp-version", SD_VERSION + "\n");
   await prepareFolder(root);
-  if (!(await hasProgram(root))) throw new Error("No se pudo instalar sd-server en la carpeta.");
+  if (!(await hasProgram(root))) throw new Error("No se pudo guardar stable-diffusion.cpp en la carpeta.");
 }
 
 export async function forgetFolder() { try { await kv("readwrite", (s) => s.delete("sdcpp")); } catch {} }
@@ -236,12 +257,31 @@ async function prepareFolder(root) {
       : old.includes(`--cors-origins ${ORIGIN}`) ? null
       : old.replace(/\s*$/, "") + `\n# ${note}\nCOMMANDLINE_ARGS="$COMMANDLINE_ARGS ${args}"\n`);
   // Lanzador de un doble clic: arranca el motor y abre la web
-  await writeText(root, "Iniciar AI Image.bat",
-    `@echo off\r\ntitle AI Image Local - motor (deja esta ventana abierta)\r\ncd /d "%~dp0"\r\n` +
-    `start "" "${APP_URL}"\r\ncall start-server.bat\r\necho.\r\necho El motor se ha detenido.\r\npause\r\n`);
+  await writeText(root, "Iniciar AI Image.bat", [
+    "@echo off",
+    "title AI Image Local - motor (deja esta ventana abierta)",
+    'cd /d "%~dp0"',
+    `if not exist "sd-server.exe" if exist "${PROGRAM_ZIP}" (`,
+    "  echo Descomprimiendo stable-diffusion.cpp ^(solo la primera vez^)...",
+    `  tar -xf "${PROGRAM_ZIP}"`,
+    `  if not exist "sd-server.exe" powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Force -LiteralPath '${PROGRAM_ZIP}' -DestinationPath '.'"`,
+    ")",
+    'if not exist "sd-server.exe" (',
+    "  echo No encuentro sd-server.exe. Vuelve a la web y pulsa ^\"Instalarlo todo^\".",
+    "  pause",
+    "  exit /b 1",
+    ")",
+    `start "" "${APP_URL}"`,
+    "call start-server.bat",
+    "echo.",
+    "echo El motor se ha detenido.",
+    "pause",
+  ].join("\r\n") + "\r\n");
   await writeText(root, "iniciar-ai-image.sh",
     `#!/bin/sh\n# Arranca el motor de AI Image Local y abre la web. Uso: sh iniciar-ai-image.sh\n` +
-    `cd "$(dirname "$0")"\nchmod +x sd-server sd-cli start-server.sh 2>/dev/null\n` +
+    `cd "$(dirname "$0")"\n` +
+    `if [ ! -f sd-server ] && [ -f ${PROGRAM_ZIP} ]; then unzip -oq ${PROGRAM_ZIP} 2>/dev/null || python3 -m zipfile -e ${PROGRAM_ZIP} .; fi\n` +
+    `chmod +x sd-server sd-cli start-server.sh 2>/dev/null\n` +
     `xattr -dr com.apple.quarantine . 2>/dev/null\n(sleep 3; xdg-open "${APP_URL}" 2>/dev/null || open "${APP_URL}" 2>/dev/null) &\n` +
     `exec sh ./start-server.sh\n`);
 }

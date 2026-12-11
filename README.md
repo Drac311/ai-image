@@ -28,7 +28,7 @@ FLUX.1 dev, FLUX.1 Kontext y Qwen-Image-Edit tienen entre 12.000 y 20.000 millon
 La web lo instala todo. Elige uno de los modelos grandes y pulsa **Instalarlo todo**:
 
 1. **Elige una carpeta** de tu PC, por ejemplo una nueva llamada `AI Image`. En ella la web:
-   - instala stable-diffusion.cpp: la versión oficial con Vulkan (vale para NVIDIA, AMD e Intel), servida desde este repositorio;
+   - instala stable-diffusion.cpp: la versión oficial con Vulkan (vale para NVIDIA, AMD e Intel), servida desde este repositorio. En Windows, Chrome no deja que una web cree archivos `.exe` ni `.dll`, así que la web guarda el zip oficial (`sd-cpp.zip`) y el lanzador lo descomprime la primera vez que lo abres;
    - lo deja configurado para aceptar esta web;
    - crea el lanzador `Iniciar AI Image.bat` (Windows) o `iniciar-ai-image.sh` (Linux).
 2. **La web descarga el modelo** en `models/` de esa carpeta, con pausa y reanudación.
