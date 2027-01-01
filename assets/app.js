@@ -9,6 +9,7 @@ const DEMO = new URLSearchParams(location.search).has("demo");
 const V = new URL(import.meta.url).search;
 const E = await import((DEMO ? "./engine-demo.js" : "./engine.js") + V);
 const L = await import("./local.js" + V);
+const TR = await import("./translate.js" + V);
 
 const $ = (id) => document.getElementById(id);
 
@@ -120,10 +121,12 @@ async function init() {
   bind();
   renderModels();
   applyModel();
-  const canTranslate = "Translator" in self;
-  $("translateRow").hidden = !canTranslate;
-  $("translateHint").hidden = canTranslate;
-  $("translate").checked = canTranslate && store.get("translate", true);
+  // La traducción ya no depende de que el navegador traiga la suya: el traductor es propio.
+  $("translateRow").hidden = false;
+  $("translateHint").hidden = true;
+  $("translate").checked = store.get("translate", true);
+  $("trBox").hidden = !$("translate").checked;
+  renderTr();
   loadHistory();
 
   state.support = await E.checkSupport();
@@ -581,6 +584,8 @@ function applyMode() {
   $("brushBar").hidden = !canPaint;
   $("maskCanvas").hidden = !canPaint;
   $("crop").classList.toggle("painting", canPaint);
+  $("brushRing").hidden = !canPaint || brush.mode === "move";
+  if (canPaint) { clampPan(); applyView(); } else { $("cropPan").style.transform = ""; }
   $("promptLabel").textContent = repaint ? "Describe la imagen que quieres" : edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
   $("prompt").placeholder = repaint
     ? "Retrato al óleo de la misma persona, luz cálida de estudio"
@@ -658,6 +663,7 @@ async function setInput(blob, name = "imagen") {
   clearInput(true);
   state.input = { blob, url, name, ...dims };
   resetMask();
+  view.zoom = 1; view.x = 0; view.y = 0;
   $("inputImg").src = url;
   const kb = blob.size / 1024;
   $("inputMeta").textContent = `${dims.w}×${dims.h} · ${kb < 1024 ? Math.round(kb) + " KB" : (kb / 1024).toFixed(1) + " MB"}`;
@@ -727,10 +733,12 @@ function resetMask() {
 
 function setTool(mode) {
   brush.mode = mode;
-  for (const [id, on] of [["brushPaint", mode === "paint"], ["brushErase", mode === "erase"]]) {
+  for (const [id, on] of [["brushPaint", mode === "paint"], ["brushErase", mode === "erase"], ["brushMove", mode === "move"]]) {
     $(id).classList.toggle("is-on", on);
     $(id).setAttribute("aria-pressed", String(on));
   }
+  $("crop").classList.toggle("moving", mode === "move");
+  $("brushRing").hidden = mode === "move";
 }
 
 function brushPoint(e) {
@@ -766,6 +774,60 @@ function strokeTo(p) {
   }
   brush.last = p;
   if (!erase) brush.painted = true;
+}
+
+/* ---------- Zoom y desplazamiento de la imagen a editar ---------- */
+
+// Al pintar, el recuadro es una ventana fija y la imagen se amplía y se arrastra dentro. Como el
+// trazo se calcula contra el rectángulo real del lienzo, el zoom sale gratis: cuanto más cerca,
+// menos píxeles reales cubre el mismo pincel, y por eso se puede afinar tanto.
+const view = { zoom: 1, x: 0, y: 0, panning: false, from: null };
+
+function applyView() {
+  $("cropPan").style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+  $("zoomOut2").textContent = Math.round(view.zoom * 100) + "%";
+  renderBrushSize();
+}
+
+function clampPan() {
+  const crop = $("crop"), pan = $("cropPan");
+  const w = pan.offsetWidth * view.zoom, h = pan.offsetHeight * view.zoom;
+  const cw = crop.clientWidth, ch = crop.clientHeight;
+  view.x = w <= cw ? (cw - w) / 2 : Math.min(0, Math.max(cw - w, view.x));
+  view.y = h <= ch ? (ch - h) / 2 : Math.min(0, Math.max(ch - h, view.y));
+}
+
+function resetView() {
+  view.zoom = 1; view.x = 0; view.y = 0;
+  clampPan();
+  applyView();
+}
+
+function zoomAt(factor, clientX, clientY) {
+  const crop = $("crop").getBoundingClientRect();
+  const px = clientX - crop.left, py = clientY - crop.top;
+  const z = Math.min(24, Math.max(1, view.zoom * factor));
+  const k = z / view.zoom;
+  // El punto bajo el cursor se queda donde está
+  view.x = px - (px - view.x) * k;
+  view.y = py - (py - view.y) * k;
+  view.zoom = z;
+  clampPan();
+  applyView();
+}
+
+/** Cuántos píxeles reales de la imagen cubre el pincel con el zoom actual. */
+function brushRealPx() {
+  const c = $("maskCanvas");
+  const shown = c.getBoundingClientRect().width;
+  return shown > 0 ? Math.max(1, Math.round(brush.size * (c.width / shown))) : brush.size;
+}
+
+function renderBrushSize() {
+  if (!state.input) return;
+  $("brushSizeOut").textContent = `${brush.size} · ${brushRealPx()} px`;
+  const ring = $("brushRing");
+  ring.style.width = ring.style.height = brush.size + "px";
 }
 
 /** Null si no hay nada pintado, incluso si se pintó y luego se borró todo. */
@@ -898,11 +960,63 @@ async function run() {
 // ---------------------------------------------------------------- traducción (Chrome, en el dispositivo)
 const translators = {};
 const within = (ms, p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+/* ---------- Traductor local: estado en pantalla ---------- */
+
+let trBusy = false;
+let trError = null;
+
+function renderTr(err) {
+  if (err !== undefined) trError = err;
+  const dot = $("trDot"), st = $("trState"), btn = $("trGet");
+  dot.className = "dot";
+  btn.hidden = true;
+  if (TR.isLoaded()) {
+    dot.classList.add("ok");
+    st.textContent = "Traductor listo · ya funciona sin conexión";
+  } else if (trBusy) {
+    dot.classList.add("busy");
+    st.textContent = "Descargando el traductor…";
+  } else if (trError) {
+    dot.classList.add("bad");
+    st.textContent = "No se pudo descargar: " + trError;
+    btn.hidden = false;
+    btn.textContent = "Reintentar";
+  } else {
+    st.textContent = "Traductor sin descargar · unos 80 MB, una sola vez";
+    btn.hidden = false;
+    btn.textContent = "Descargar traductor";
+  }
+}
+
+function trProgress(f) {
+  const pct = Math.round(f * 100);
+  $("trDlBox").hidden = f >= 1;
+  $("trDlBar").style.width = pct + "%";
+  $("trDlText").textContent = `Descargando el traductor… ${pct}%`;
+}
+
 async function toEnglish(text) {
   try { return await within(90000, toEnglishInner(text)); }
   catch { toast("No se pudo traducir el prompt; se usa tal cual."); return null; }
 }
 async function toEnglishInner(text) {
+  if (TR.looksEnglish(text)) return null;
+  // Primero el traductor propio: funciona en cualquier navegador y, una vez descargado, sin red.
+  try {
+    const out = await TR.translate(text, (f) => {
+      if (state.job) setProgress({ text: `Descargando el traductor ${Math.round(f * 100)}%`, fraction: f });
+      trProgress(f);
+    });
+    renderTr();
+    if (out) return out;
+  } catch (e) {
+    renderTr(String(e?.message || e));
+  }
+  return await chromeTranslate(text);
+}
+
+/** Respaldo: el traductor que trae Chrome, por si el modelo propio no se puede descargar. */
+async function chromeTranslate(text) {
   if (!("Translator" in self)) return null;
   let source = "es";
   if ("LanguageDetector" in self) {
@@ -1163,34 +1277,98 @@ function bind() {
   // El preview vive dentro de un <label>, así que cada gesto del pincel tiene que frenarse aquí
   // o el navegador abriría el diálogo de archivos en mitad del trazo.
   const mc = $("maskCanvas");
+  const moving = (e) => brush.mode === "move" || e.button === 1 || e.shiftKey;
   mc.addEventListener("pointerdown", (e) => {
     if (mc.hidden) return;
     e.preventDefault(); e.stopPropagation();
     try { mc.setPointerCapture(e.pointerId); } catch {}
+    if (moving(e)) {
+      view.panning = true;
+      view.from = [e.clientX - view.x, e.clientY - view.y];
+      $("crop").classList.add("grabbing");
+      return;
+    }
     brush.drawing = true;
     brush.last = null;
     strokeTo(brushPoint(e));
   });
   mc.addEventListener("pointermove", (e) => {
+    if (!mc.hidden && brush.mode !== "move") {
+      const crop = $("crop").getBoundingClientRect(), ring = $("brushRing");
+      ring.style.left = `${e.clientX - crop.left}px`;
+      ring.style.top = `${e.clientY - crop.top}px`;
+      ring.hidden = false;
+    }
+    if (view.panning) {
+      e.preventDefault(); e.stopPropagation();
+      view.x = e.clientX - view.from[0];
+      view.y = e.clientY - view.from[1];
+      clampPan();
+      applyView();
+      return;
+    }
     if (!brush.drawing) return;
     e.preventDefault(); e.stopPropagation();
     strokeTo(brushPoint(e));
   });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) {
     mc.addEventListener(ev, (e) => {
-      if (!brush.drawing) return;
+      if (ev === "pointerleave") $("brushRing").hidden = true;
+      if (!brush.drawing && !view.panning) return;
       e.preventDefault(); e.stopPropagation();
       brush.drawing = false;
       brush.last = null;
+      view.panning = false;
+      $("crop").classList.remove("grabbing");
     });
   }
   mc.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); });
+  // La rueda hace zoom dentro de la ventana, así que hay que frenar el desplazamiento de la página.
+  $("crop").addEventListener("wheel", (e) => {
+    if (mc.hidden) return;
+    e.preventDefault(); e.stopPropagation();
+    zoomAt(e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX, e.clientY);
+  }, { passive: false });
   $("brushPaint").addEventListener("click", () => setTool("paint"));
   $("brushErase").addEventListener("click", () => setTool("erase"));
+  $("brushMove").addEventListener("click", () => setTool("move"));
   $("brushClear").addEventListener("click", () => { resetMask(); setTool("paint"); });
-  $("brushSize").addEventListener("input", () => { brush.size = Number($("brushSize").value); });
+  $("brushSize").addEventListener("input", () => { brush.size = Number($("brushSize").value); renderBrushSize(); });
+  $("zoomIn").addEventListener("click", () => { const r = $("crop").getBoundingClientRect(); zoomAt(1.35, r.left + r.width / 2, r.top + r.height / 2); });
+  $("zoomOut").addEventListener("click", () => { const r = $("crop").getBoundingClientRect(); zoomAt(1 / 1.35, r.left + r.width / 2, r.top + r.height / 2); });
+  $("zoomReset").addEventListener("click", resetView);
   $("size").addEventListener("change", () => store.set("size", $("size").value));
-  $("translate").addEventListener("change", () => store.set("translate", $("translate").checked));
+  $("translate").addEventListener("change", () => {
+    store.set("translate", $("translate").checked);
+    $("trBox").hidden = !$("translate").checked;
+  });
+  $("trGet").addEventListener("click", async () => {
+    trBusy = true; renderTr(null);
+    try { await TR.load(trProgress); } catch (e) { renderTr(String(e?.message || e)); }
+    finally { trBusy = false; $("trDlBox").hidden = true; if (TR.isLoaded()) renderTr(null); else renderTr(); }
+  });
+  $("trRun").addEventListener("click", async () => {
+    const t = $("trIn").value.trim() || $("trIn").placeholder;
+    const out = $("trOut");
+    out.textContent = "Traduciendo…";
+    try {
+      const norm = TR.normalize(t);
+      const en = await TR.translate(t, trProgress);
+      out.replaceChildren(
+        `Normalizado: ${norm}`,
+        document.createElement("br"),
+        "Inglés: ",
+        Object.assign(document.createElement("b"), { textContent: en || "(sin resultado)" }),
+      );
+      renderTr(null);
+    } catch (e) {
+      out.textContent = "Error: " + (e?.message || e);
+      renderTr(String(e?.message || e));
+    } finally {
+      $("trDlBox").hidden = true;
+    }
+  });
+  $("trIn").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("trRun").click(); } });
   $("seedRandom").addEventListener("click", () => { $("seed").value = ""; toast("Semilla aleatoria."); });
 
   const drop = $("drop");

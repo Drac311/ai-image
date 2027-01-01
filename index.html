@@ -9,7 +9,7 @@
   <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
-  <link rel="stylesheet" href="assets/styles.css?v=11">
+  <link rel="stylesheet" href="assets/styles.css?v=12">
 </head>
 <body>
   <header class="topbar">
@@ -93,7 +93,7 @@
             <span>También puedes pegarla con Ctrl+V · PNG, JPG, WebP</span>
           </div>
           <div class="drop-preview" id="dropPreview" hidden>
-            <div class="crop" id="crop"><div class="crop-inner"><img id="inputImg" alt="Imagen de entrada"><canvas id="maskCanvas" hidden></canvas><div class="crop-box" id="cropBox"></div></div></div>
+            <div class="crop" id="crop"><div class="crop-pan" id="cropPan"><div class="crop-inner"><img id="inputImg" alt="Imagen de entrada"><canvas id="maskCanvas" hidden></canvas><div class="crop-box" id="cropBox"></div></div></div><div class="brush-ring" id="brushRing" hidden></div></div>
             <div class="drop-meta"><span id="inputMeta"></span>
               <button type="button" class="link" id="clearInput">Quitar</button>
             </div>
@@ -104,14 +104,25 @@
             <div class="brush-tools" role="group" aria-label="Herramienta">
               <button type="button" class="tool is-on" id="brushPaint" aria-pressed="true">Pincel</button>
               <button type="button" class="tool" id="brushErase" aria-pressed="false">Borrador</button>
+              <button type="button" class="tool" id="brushMove" aria-pressed="false" title="Arrastra para mover la imagen">Mover</button>
             </div>
             <button type="button" class="link" id="brushClear">Limpiar</button>
           </div>
           <div class="brush-row">
             <label class="label" for="brushSize">Grosor</label>
-            <input id="brushSize" type="range" min="8" max="140" step="2" value="44">
+            <input id="brushSize" type="range" min="1" max="140" step="1" value="30">
+            <output id="brushSizeOut" class="num"></output>
           </div>
-          <p class="hint-left" id="brushHint">Pinta encima la zona que quieres cambiar. Lo que dejes sin pintar se queda igual.</p>
+          <div class="brush-row">
+            <span class="label">Zoom</span>
+            <div class="brush-tools">
+              <button type="button" class="tool" id="zoomOut" aria-label="Alejar">−</button>
+              <output id="zoomOut2" class="num" aria-live="off">100%</output>
+              <button type="button" class="tool" id="zoomIn" aria-label="Acercar">+</button>
+              <button type="button" class="tool" id="zoomReset">Ajustar</button>
+            </div>
+          </div>
+          <p class="hint-left" id="brushHint">Pinta encima la zona que quieres cambiar. Lo que dejes sin pintar se queda igual. Con la rueda del ratón haces zoom, y con «Mover» arrastras la imagen.</p>
         </div>
         <p class="hint-left" id="cropHint">Klein usa el recorte cuadrado central de la imagen.</p>
       </section>
@@ -124,6 +135,24 @@
           <input type="checkbox" id="translate" checked>
           <span>Traducir al inglés antes de generar <span class="muted">(el modelo entiende mucho mejor el inglés)</span></span>
         </label>
+        <div class="tr" id="trBox">
+          <div class="brush-row">
+            <span class="tr-state"><span class="dot" id="trDot"></span><span id="trState">Comprobando el traductor…</span></span>
+            <button type="button" class="tool" id="trGet">Descargar traductor</button>
+          </div>
+          <div class="dl" id="trDlBox" hidden>
+            <div class="bar"><div id="trDlBar"></div></div>
+            <div class="dl-meta"><span id="trDlText"></span></div>
+          </div>
+          <details class="tr-test">
+            <summary>Probar la traducción</summary>
+            <div class="brush-row">
+              <input type="text" id="trIn" placeholder="q le pongan un sombrero rojo xq hace sol">
+              <button type="button" class="tool" id="trRun">Probar</button>
+            </div>
+            <p class="hint-left" id="trOut"></p>
+          </details>
+        </div>
         <p class="hint-left" id="translateHint" hidden>Consejo: escribe el prompt en inglés. El modelo lo entiende mucho mejor que el español.</p>
       </section>
 
@@ -298,7 +327,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v11 · 1 ene 2027, 17:20</div>
-  <script type="module" src="assets/app.js?v=11"></script>
+  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v12 · 1 ene 2027, 17:45</div>
+  <script type="module" src="assets/app.js?v=12"></script>
 </body>
 </html>

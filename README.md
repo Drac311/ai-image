@@ -102,6 +102,31 @@ Lo que hace la máscara depende del modelo, y no es lo mismo:
 
 Por dentro, la máscara es un PNG en blanco y negro donde el blanco marca lo que se repinta, que es la convención de stable-diffusion.cpp. Viaja siempre junto a `init_image`, porque sd-server rechaza una máscara sin imagen de partida. El pincel no necesita los megapíxeles de la foto: el lienzo se limita a 1536 px de lado y el servidor lo reescala al tamaño de salida.
 
+### Zoom y precisión
+
+Al entrar en modo pintura el recuadro se convierte en una ventana fija y la imagen se amplía y se arrastra dentro. Con la **rueda del ratón** haces zoom sobre el punto que señalas, con los botones **−/+** desde el centro, **Ajustar** vuelve al encuadre completo, y con la herramienta **Mover** (o arrastrando con Shift, o con el botón central) desplazas la imagen.
+
+El grosor del pincel se mide en píxeles de pantalla, así que **cuanto más te acercas, menos píxeles reales cubre el mismo pincel**. El indicador junto al deslizador enseña las dos cifras: `6 · 4 px` significa un pincel de 6 px en pantalla que está pintando 4 píxeles reales de la imagen. Con el zoom al máximo y el grosor al mínimo se pinta casi píxel a píxel. El anillo que sigue al cursor marca exactamente lo que se va a pintar.
+
+Esto sale prácticamente gratis porque el trazo se calcula contra el rectángulo real del lienzo en pantalla, no contra medidas guardadas: la transformación del zoom ya está incluida. Medido con el zoom al 376 %, el punto pintado cae a 0,2 px del esperado.
+
+## El traductor local
+
+Los modelos de imagen entienden mucho mejor el inglés, así que el prompt se traduce antes de enviarlo. La web trae **su propio traductor**: descarga una vez [Xenova/opus-mt-es-en](https://huggingface.co/Xenova/opus-mt-es-en) (OPUS-MT / Marian, unos 80 MB) con transformers.js, lo guarda en la caché del navegador y a partir de ahí traduce sin conexión y en cualquier navegador, no solo en Chrome. El traductor que trae Chrome queda como respaldo por si la descarga falla, y si tampoco está, el prompt se manda tal cual.
+
+Antes de traducir se **normaliza la escritura de chat**, porque un modelo de traducción no sabe qué es «q» ni «xq»: los deja igual o se los inventa. La normalización sustituye abreviaturas como palabras enteras, nunca dentro de otra (la «x» suelta pasa a «por», pero la de «taxi» se queda donde está), corrige unos cuantos acentos que cambian el significado («el ano pasado» → «el año pasado») y aplana las letras de adorno:
+
+```
+q le pongan un sombrero rojo xq hace mucho sol
+  → que le pongan un sombrero rojo porque hace mucho sol
+tb kiero q salga un perro d fondo
+  → también quiero que salga un perro de fondo
+holaaaa ponle gafas d sol pa q no le de el sol
+  → hola ponle gafas de sol para que no le de el sol
+```
+
+Si el prompt ya viene en inglés no se toca. En «Probar la traducción» puedes ver el texto normalizado y el inglés resultante sin gastar una generación, y el resultado de cada imagen enseña el prompt que se envió de verdad.
+
 ### Por qué hay un Qwen-Image-Edit «sin censura»
 
 En Qwen-Image-Edit la instrucción no la lee el modelo de difusión: la interpreta Qwen2.5-VL, que es un LLM de verdad y por tanto sí puede negarse o reescribir lo que le pides en algo más suave. Esa variante usa el mismo modelo de difusión, el mismo VAE y el mismo mmproj, y solo cambia ese codificador por la versión abliterada de [huihui-ai](https://huggingface.co/huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated). Como la abliteración solo toca la parte de texto y no la de visión, el mmproj es el mismo archivo: si ya tienes Qwen-Image-Edit, solo baja 4,7 GB.
@@ -155,4 +180,5 @@ Con `?demo` (`http://localhost:8000/?demo`), el motor del navegador se simula, s
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp): MIT.
 - [flux-klein.js](https://www.npmjs.com/package/flux-klein.js), [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) y [fflate](https://github.com/101arrowz/fflate): MIT.
 - FLUX.2 Klein 4B, Qwen-Image-Edit y Chroma1-HD: Apache 2.0.
+- Traductor OPUS-MT (Universidad de Helsinki), export ONNX de Xenova: CC BY 4.0.
 - FLUX.1 [dev] y FLUX.1 Kontext [dev]: [licencia no comercial de FLUX.1 \[dev\]](https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/main/LICENSE.md).
