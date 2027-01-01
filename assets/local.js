@@ -35,6 +35,8 @@ const FILES = {
   "qwen3vl-ablit-q6": { rel: "text_encoders/Qwen3-VL-8B-Instruct-abliterated-v2.0.Q6_K.gguf", size: 6725901408, url: HF("mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF", "Qwen3-VL-8B-Instruct-abliterated-v2.0.Q6_K.gguf") },
   "qwen3vl-mmproj": { rel: "text_encoders/Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-f16.gguf", size: 1159030368, url: HF("mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF", "Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-f16.gguf") },
   "qwen21-vae": { rel: "vae/qwen_image_2.1_vae_bf16.safetensors", size: 675509688, url: HF("Comfy-Org/Qwen-Image-2.1", "vae/qwen_image_2.1_vae_bf16.safetensors") },
+  // Escalador para la segunda pasada («mejorar calidad»): 4x-UltraSharp, ESRGAN, 67 MB.
+  "upscaler": { rel: "upscale_models/4x-UltraSharp.safetensors", size: 66864028, url: HF("Kim2091/UltraSharp", "4x-UltraSharp.safetensors") },
 };
 
 const RE_ABLIT = /abliterated|ablit|uncensored/i;
@@ -330,17 +332,26 @@ async function dirAt(root, parts, create = true) {
 /** Crea models/<categoría> y la configuración local del lanzador oficial (start-server.bat/.sh).
  *  Si ya existe (quizá editada por ti), no se pisa: solo se añade lo que falta. */
 async function prepareFolder(root) {
-  for (const c of ["diffusion_models", "text_encoders", "vae"]) await dirAt(root, ["models", c]);
+  for (const c of ["diffusion_models", "text_encoders", "vae", "upscale_models"]) await dirAt(root, ["models", c]);
   const args = serverArgs();
   const note = `Creado por AI Image Local (${ORIGIN}): deja que la web use este motor.`;
+  // Configuraciones escritas por versiones anteriores no llevan la carpeta de escaladores: se añade
+  // esa opción sola, sin tocar lo demás (ni lo que hayas cambiado tú).
+  const hiresArg = `--hires-upscalers-dir ${UPSCALERS_DIR}`;
   await upsert(root, "start-server.local.bat", (old) =>
     old == null ? `@echo off\r\nrem ${note}\r\nset "COMMANDLINE_ARGS=${args}"\r\n`
-      : old.includes(`--cors-origins ${ORIGIN}`) ? null
-      : old.replace(/\s*$/, "") + `\r\nrem ${note}\r\nset "COMMANDLINE_ARGS=%COMMANDLINE_ARGS% ${args}"\r\n`);
+      : !old.includes(`--cors-origins ${ORIGIN}`)
+        ? old.replace(/\s*$/, "") + `\r\nrem ${note}\r\nset "COMMANDLINE_ARGS=%COMMANDLINE_ARGS% ${args}"\r\n`
+      : !old.includes("--hires-upscalers-dir")
+        ? old.replace(/\s*$/, "") + `\r\nrem Mejorar calidad: carpeta de escaladores\r\nset "COMMANDLINE_ARGS=%COMMANDLINE_ARGS% ${hiresArg}"\r\n`
+      : null);
   await upsert(root, "start-server.local.sh", (old) =>
     old == null ? `# ${note}\nCOMMANDLINE_ARGS="${args}"\n`
-      : old.includes(`--cors-origins ${ORIGIN}`) ? null
-      : old.replace(/\s*$/, "") + `\n# ${note}\nCOMMANDLINE_ARGS="$COMMANDLINE_ARGS ${args}"\n`);
+      : !old.includes(`--cors-origins ${ORIGIN}`)
+        ? old.replace(/\s*$/, "") + `\n# ${note}\nCOMMANDLINE_ARGS="$COMMANDLINE_ARGS ${args}"\n`
+      : !old.includes("--hires-upscalers-dir")
+        ? old.replace(/\s*$/, "") + `\n# Mejorar calidad: carpeta de escaladores\nCOMMANDLINE_ARGS="$COMMANDLINE_ARGS ${hiresArg}"\n`
+      : null);
   // Lanzador de un doble clic: arranca el motor y abre la web
   await writeText(root, "Iniciar AI Image.bat", [
     "@echo off",
@@ -385,7 +396,8 @@ async function writeText(root, name, text) {
   await w.close();
 }
 
-export const serverArgs = () => `--cors-origins ${ORIGIN} --offload-to-cpu --diffusion-fa`;
+export const UPSCALERS_DIR = "models/upscale_models";
+export const serverArgs = () => `--cors-origins ${ORIGIN} --offload-to-cpu --diffusion-fa --hires-upscalers-dir ${UPSCALERS_DIR}`;
 
 /** Qué archivos de un modelo están ya en la carpeta. */
 async function folderFiles(root, id) {
@@ -571,6 +583,48 @@ export async function downloadModel(id, { onProgress, signal } = {}) {
   try { await api("/sdcpp/v1/models/refresh", { method: "POST", timeout: 15000 }); } catch {}
 }
 
+/* Escalador para «mejorar calidad» */
+
+/** Si está en la carpeta y si el motor lo ve. Para verlo, el motor tiene que arrancar con la carpeta
+ *  de escaladores (--hires-upscalers-dir), que las configuraciones antiguas no traían. */
+export async function upscalerState() {
+  const f = FILES.upscaler;
+  const out = { size: f.size, have: 0, file: false, server: false, name: null };
+  const root = await folderAccess(false);
+  if (root) {
+    try {
+      const parts = ("models/" + f.rel).split("/");
+      const fh = await (await dirAt(root, parts.slice(0, -1), false)).getFileHandle(parts.at(-1));
+      out.have = (await fh.getFile()).size;
+      out.file = out.have === f.size;
+    } catch {}
+  }
+  try {
+    const cap = await api("/sdcpp/v1/capabilities", { timeout: 5000 });
+    const ups = (cap.upscalers || []).filter((u) => u.model);
+    const u = ups.find((x) => /ultrasharp/i.test(x.name)) || ups[0];
+    out.server = true;
+    out.name = u?.name || null;
+  } catch {}
+  return out;
+}
+
+export async function downloadUpscaler({ signal, onProgress } = {}) {
+  const root = await folderAccess(true);
+  if (!root) throw fatal(missingName ? folderGoneMsg(missingName) : "Necesito permiso para escribir en la carpeta.");
+  await prepareFolder(root);
+  const f = FILES.upscaler;
+  const parts = ("models/" + f.rel).split("/");
+  const fh = await (await dirAt(root, parts.slice(0, -1))).getFileHandle(parts.at(-1), { create: true });
+  const file = parts.at(-1);
+  let last = 0;
+  await downloadFile(fh, f, {
+    signal,
+    onBytes: (loaded) => { last = loaded; onProgress?.({ loaded, total: f.size, file }); },
+    onWait: (w) => onProgress?.({ loaded: last, total: f.size, file, wait: w.wait, reason: w.reason }),
+  });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Generar y editar
 // ---------------------------------------------------------------------------------------------
@@ -588,7 +642,7 @@ const STAGES = {
   vae_decode: "Decodificando la imagen…", encoding: "Guardando la imagen…", upscaling: "Ampliando…",
 };
 
-export async function run(id, { prompt, negative, width, height, steps, seed, guidance, strength, reference, mask, signal, onEvent, detected }) {
+export async function run(id, { prompt, negative, width, height, steps, seed, guidance, strength, reference, mask, hires, improve, signal, onEvent, detected }) {
   const m = MODELS[id];
   const files = detected?.files || (await detect()).files || [];
   const models = pickFromServer(id, files);
@@ -610,18 +664,34 @@ export async function run(id, { prompt, negative, width, height, steps, seed, gu
   // instrucciones la imagen va además como referencia, que es lo que lee la orden, y la fuerza se
   // fija en 1 para que la zona pintada se rehaga entera: quien limita el cambio es la máscara.
   const withInit = refUrl && (img2img || mask);
+  // «Mejorar esta imagen»: la imagen entra como punto de partida casi sin tocar (fuerza muy baja) y
+  // todo el trabajo lo hace la segunda pasada a más resolución.
+  const improveUrl = improve ? await toDataUrl(improve) : null;
   const body = {
     prompt,
     negative_prompt: negative || "",
     width, height,
     seed,
-    ref_images: refUrl && !img2img ? [refUrl] : [],
-    ...(withInit ? { init_image: refUrl, strength: img2img ? strength : 1 } : {}),
-    ...(mask ? { mask_image: mask } : {}),
+    ref_images: refUrl && !img2img && !improveUrl ? [refUrl] : [],
+    ...(improveUrl ? { init_image: improveUrl, strength: 0.12 }
+      : withInit ? { init_image: refUrl, strength: img2img ? strength : 1 } : {}),
+    ...(mask && !improveUrl ? { mask_image: mask } : {}),
     sample_params: { sample_steps: steps, guidance: { [m.cfgKey || "distilled_guidance"]: guidance } },
     model: { recipe, models },
     output_format: "png",
   };
+  // Segunda pasada («hires fix»): se amplía con el escalador y el mismo modelo repasa la imagen a
+  // más resolución, que es donde aparecen el detalle fino de piel, pelo, ojos o texto.
+  if (hires) {
+    body.hires = {
+      enabled: true,
+      upscaler: hires.upscaler || "Lanczos",
+      scale: hires.scale,
+      steps: hires.steps,
+      denoising_strength: hires.strength,
+      upscale_tile_size: 192,
+    };
+  }
   onEvent?.({ text: "Enviando el trabajo a stable-diffusion.cpp…", fraction: null });
   const job = await api("/sdcpp/v1/img_gen", { method: "POST", body, timeout: 60000 });
   const jobId = job.id;

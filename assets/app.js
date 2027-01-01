@@ -131,6 +131,10 @@ async function init() {
   $("translate").checked = store.get("translate", true);
   $("trBox").hidden = !$("translate").checked;
   renderTr();
+  $("hq").checked = !!store.get("hq", false);
+  $("hqDetail").value = store.get("hqDetail", 0.35);
+  renderHq();
+  refreshUpscaler();
   // Si ya se descargó en otra visita, se carga desde la caché sin pedir nada y sin volver a bajarlo.
   TR.isCached().then((cached) => {
     if (!cached) return;
@@ -275,6 +279,7 @@ function applyModel() {
       || "Cuánto se ciñe al prompt. Súbela si el modelo no te hace caso, bájala si la imagen sale dura o quemada.";
   }
   $("negativeField").hidden = !m.negative;
+  renderHq();
   if (m.negative) $("negative").value = store.get("negative:" + m.id, "");
   if (m.strength) {
     const s = $("strength");
@@ -1013,6 +1018,7 @@ async function run() {
   if (al && m.engine === "local") { width = Math.round(width / al) * al; height = Math.round(height / al) * al; }
   const guidance = m.guidance ? Number($("guidance").value) : undefined;
   const strength = edit && m.strength ? Number($("strength").value) : undefined;
+  const hires = m.engine === "local" && $("hq").checked ? hiresFor(steps, Number(store.get("hqScale", 2))) : null;
 
   const ctrl = new AbortController();
   state.job = { ctrl, steps, runStart: null, firstFraction: 0, t0: performance.now() };
@@ -1037,13 +1043,14 @@ async function run() {
   }
   const englishNeg = await translatingNeg;
   const negativeUsed = englishNeg && englishNeg.trim() ? englishNeg.trim() : negative;
-  const meta = { mode: state.mode, model: m.id, prompt, promptUsed, width, height, steps, size: $("size").value, inputBlob: reference };
+  const meta = { mode: state.mode, model: m.id, prompt, promptUsed, width, height, steps, size: $("size").value, inputBlob: reference,
+    ...(hires ? { hires: { scale: hires.scale, upscaler: hires.upscaler, strength: hires.strength } } : {}) };
 
   try {
     const out = m.engine === "browser"
       ? await E.run({ prompt: promptUsed, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onKleinEvent })
       : await L.run(m.id, { prompt: promptUsed, negative: negativeUsed, width, height, steps, seed, guidance, strength, reference,
-          mask: edit && m.inpaint ? maskDataUrl() : null,
+          mask: edit && m.inpaint ? maskDataUrl() : null, hires,
           signal: ctrl.signal, detected: state.detected, onEvent: (p) => setProgress(p) });
     const elapsed = (performance.now() - state.job.t0) / 1000;
     const item = {
@@ -1245,7 +1252,8 @@ function showItem(item) {
   const mname = item.model ? modelById(item.model).name : "";
   const secs = item.elapsed ? ` · ${item.elapsed} s` : "";
   $("resultInfo").innerHTML =
-    `<strong>${kind}</strong>${mname ? " · " + escapeHtml(mname) : ""} · ${item.width}×${item.height} · ${item.steps} pasos · semilla ${item.seed}${secs}<br>` +
+    `<strong>${kind}</strong>${mname ? " · " + escapeHtml(mname) : ""} · ${item.width}×${item.height} · ${item.steps} pasos · semilla ${item.seed}${secs}` +
+    (item.hires ? ` · <span class="ok-text">mejorada ×${String(item.hires.scale).replace(".", ",")} con ${escapeHtml(item.hires.upscaler)}</span>` : "") + `<br>` +
     `<span title="${escapeHtml(item.prompt)}">${escapeHtml(truncate(item.prompt, 120))}</span>` +
     // Siempre se enseña lo que recibió el modelo: es lo primero que hay que mirar cuando el
     // resultado no se parece a lo pedido, y si fue en español ya explica casi siempre el porqué.
@@ -1353,6 +1361,131 @@ function toast(msg) {
 }
 
 
+/* ---------- Mejorar calidad (segunda pasada) ---------- */
+
+// La imagen se amplía con un escalador (4x-UltraSharp) y el mismo modelo la repasa a más
+// resolución: ahí aparecen el detalle fino de piel, pelo, ojos o texto que a 1 MP no cabe.
+const hq = { up: null, busy: false };
+
+async function refreshUpscaler() {
+  try { hq.up = await L.upscalerState(); } catch { hq.up = null; }
+  renderHq();
+  return hq.up;
+}
+
+function renderHq() {
+  const m = cur();
+  const local = m.engine === "local";
+  $("hqBox").hidden = !local;
+  $("hqOpts").hidden = !$("hq").checked;
+  const scale = String(store.get("hqScale", 2));
+  for (const b of document.querySelectorAll("#hqOpts [data-scale]")) b.setAttribute("aria-pressed", String(b.dataset.scale === scale));
+  $("hqDetailOut").textContent = Number($("hqDetail").value).toFixed(2);
+  const u = hq.up, dot = $("hqDot"), st = $("hqState"), get = $("hqGet");
+  get.hidden = true;
+  dot.className = "dot";
+  if (hq.busy) {
+    dot.classList.add("busy");
+    st.textContent = "Descargando el mejorador…";
+  } else if (!u) {
+    st.textContent = "Comprobando el mejorador…";
+  } else if (u.name) {
+    dot.classList.add("ok");
+    st.textContent = `Amplía con ${u.name}`;
+  } else if (u.file) {
+    dot.classList.add("busy");
+    st.textContent = u.server
+      ? `Descargado, pero el motor no lo ve: cierra la ventana del motor y vuelve a abrir «${L.launcherName()}».`
+      : "Descargado. Arranca el motor para usarlo.";
+  } else {
+    dot.classList.add("bad");
+    st.textContent = `Sin el mejorador se amplía con Lanczos, que da peor resultado.`;
+    get.hidden = false;
+    get.textContent = u.have > 0 ? "Continuar descarga" : `Descargar el mejorador (${E.fmtBytes(u.size)})`;
+  }
+}
+
+async function getUpscaler() {
+  if (hq.busy || state.downloading) return;
+  const saved = await L.savedFolder();
+  if (!saved || !(await L.folderAccess(true))) {
+    if (L.missingFolder()) toast(L.folderGoneMsg(L.missingFolder()));
+    if (!(await chooseFolder())) return;
+  }
+  hq.busy = true; renderHq();
+  const ctrl = new AbortController();
+  state.downloading = { ctrl, id: "upscaler", kind: "upscaler" };
+  try {
+    await L.downloadUpscaler({ signal: ctrl.signal, onProgress: (p) => {
+      $("hqState").textContent = p.wait ? `${p.reason}. Sigue sola en ${p.wait} s.` : `Descargando el mejorador… ${Math.floor((p.loaded / p.total) * 100)} %`;
+    } });
+    toast(`Mejorador descargado. Si el motor ya estaba abierto, ciérralo y vuelve a abrir «${L.launcherName()}» para que lo vea.`);
+  } catch (e) { showError("No se pudo descargar el mejorador: " + (e?.message || e)); }
+  finally { hq.busy = false; state.downloading = null; await refreshUpscaler(); }
+}
+
+/** Opciones de la segunda pasada para una petición, o null si no toca. */
+function hiresFor(steps, scale) {
+  const u = hq.up;
+  return {
+    upscaler: u?.name || "Lanczos",
+    scale,
+    steps: Math.max(8, Math.round(steps * 0.5)),
+    strength: Number($("hqDetail").value),
+  };
+}
+
+/** «Mejorar calidad» sobre una imagen ya hecha: entra como punto de partida casi sin tocar y todo el
+ *  trabajo lo hace la segunda pasada. Sirve para cualquier imagen del historial, también de Klein. */
+async function improveItem(item) {
+  if (!item || state.job || state.downloading) return;
+  showError("");
+  const gen = (id) => { const x = modelById(id); return x && x.engine === "local" && x.modes.includes("generate") ? x : null; };
+  const m = gen(item.model) || gen(cur().id) || ["qwen21-omni", "chroma", "flux-dev"].map(gen).find((x) => x && state.local[x.id]?.serverReady);
+  if (!m) { toast("Para mejorar la calidad hace falta un modelo de tu equipo que genere: Qwen-Image 2.1, Chroma o FLUX.1 [dev]."); return; }
+  await pollLocal(true);
+  if (state.detected.state !== "ok") {
+    showError(`Falta arrancar el motor: haz doble clic en «${L.launcherName()}» dentro de tu carpeta y vuelve a pulsar.`);
+    return;
+  }
+  if (!state.local[m.id]?.serverReady) { toast(`${m.name} no está descargado en tu carpeta. Elige otro modelo o descárgalo.`); return; }
+  await refreshUpscaler();
+  const lm = L.MODELS[m.id], al = lm.align || 16;
+  const width = Math.round(item.width / al) * al, height = Math.round(item.height / al) * al;
+  const scale = Math.round(Math.min(Number(store.get("hqScale", 2)), 2560 / Math.max(width, height)) * 100) / 100;
+  if (scale < 1.2) { toast("Esta imagen ya es grande: ampliarla más la haría demasiado pesada para el motor."); return; }
+  const steps = lm.defaults.steps;
+  const prompt = item.promptUsed || item.prompt || "";
+  const ctrl = new AbortController();
+  state.job = { ctrl, steps, runStart: null, firstFraction: 0, t0: performance.now() };
+  setProgress({ text: `Mejorando la calidad con ${m.short}…`, fraction: null });
+  refreshView(); renderModel(); renderLocal();
+  try {
+    const hires = hiresFor(steps, scale);
+    const out = await L.run(m.id, {
+      prompt, negative: "", width, height, steps, seed: item.seed ?? Math.floor(Math.random() * 2 ** 31),
+      guidance: lm.defaults.guidance, improve: item.blob, hires,
+      signal: ctrl.signal, detected: state.detected, onEvent: (p) => setProgress(p),
+    });
+    const elapsed = (performance.now() - state.job.t0) / 1000;
+    const next = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now(),
+      mode: item.mode, model: m.id, prompt: item.prompt, promptUsed: prompt, steps, size: item.size,
+      improvedFrom: item.id, hires: { scale, upscaler: hires.upscaler, strength: hires.strength },
+      seed: out.seed, width: out.width, height: out.height, elapsed: Math.round(elapsed * 10) / 10, blob: out.blob,
+    };
+    state.history.unshift(next);
+    db.put(next).catch(() => toast("No se pudo guardar en el historial."));
+    finishJob();
+    showItem(next);
+  } catch (err) {
+    const aborted = ctrl.signal.aborted || err?.name === "AbortError";
+    finishJob();
+    if (aborted) toast("Cancelado.");
+    else { console.error(err); showError(friendlyError(err, m)); }
+  }
+}
+
 /* ---------- Descargar todo ---------- */
 
 // Todo seguido, con una sola barra. El avance se suma en bytes de verdad (no en porcentajes por
@@ -1385,6 +1518,9 @@ async function buildAllItems() {
     const have = serverUp || anyLocal.program === true;
     items.push({ key: "program", name: "Motor stable-diffusion.cpp", where: "tu equipo", size: L.programSize(), missing: have ? 0 : L.programSize() });
   }
+  const up = await L.upscalerState().catch(() => null);
+  if (up) items.push({ key: "upscaler", name: "Mejorador de calidad (4x-UltraSharp)", where: "tu equipo", size: up.size,
+    missing: up.file || up.name ? 0 : up.size - (up.have || 0) });
   const localIds = MODELS.filter((m) => m.engine === "local").map((m) => m.id);
   for (const it of await L.plan(localIds)) {
     const m = modelById(it.id);
@@ -1530,6 +1666,7 @@ async function runAll() {
         if (it.key === "tr") await TR.load((f) => track(f * TR_BYTES));
         else if (it.key === "klein") await E.downloadModel({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file, p) });
         else if (it.key === "program") await L.installProgram({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file, p) });
+        else if (it.key === "upscaler") await L.downloadUpscaler({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file, p) });
         else await L.downloadModel(it.key, { signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file, p) });
         it.state = "ok";
         it.missing = 0;
@@ -1559,6 +1696,7 @@ async function runAll() {
     dl.err = bad.length ? `No se pudo terminar: ${bad.map((it) => it.name).join(", ")}. El motivo de cada uno está en la lista. Lo descargado se conserva: al volver a pulsar sigue desde ahí.` : "";
     await refreshModel();
     await pollLocal(true);
+    await refreshUpscaler();
     renderTr(TR.isLoaded() ? null : undefined);
     dl.items = await buildAllItems();
     renderAll();
@@ -1767,6 +1905,12 @@ function bind() {
   $("compareRange").addEventListener("input", (e) => $("frame").style.setProperty("--split", e.target.value + "%"));
   $("useAsInput").addEventListener("click", () => useAsInput(state.current));
   $("reuseBtn").addEventListener("click", () => reuse(state.current));
+  $("improveBtn").addEventListener("click", () => improveItem(state.current));
+  $("hq").addEventListener("change", () => { store.set("hq", $("hq").checked); renderHq(); if ($("hq").checked) refreshUpscaler(); });
+  $("hqDetail").addEventListener("input", () => { store.set("hqDetail", Number($("hqDetail").value)); renderHq(); });
+  for (const b of document.querySelectorAll("#hqOpts [data-scale]"))
+    b.addEventListener("click", () => { store.set("hqScale", Number(b.dataset.scale)); renderHq(); });
+  $("hqGet").addEventListener("click", getUpscaler);
 
   $("clearHistory").addEventListener("click", async () => {
     const ok = await confirmDialog("¿Borrar todo el historial?", "Se eliminarán las imágenes guardadas en este navegador. Los modelos no se borran.", "Borrar historial");

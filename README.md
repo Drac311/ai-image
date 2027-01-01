@@ -97,6 +97,17 @@ Dos avisos honestos que da su propia ficha: el «sin censura» quita los filtros
 
 Técnicamente, su GGUF tiene la misma estructura que el oficial de leejet que recomienda stable-diffusion.cpp (los mismos tamaños salvo 27 KB de metadatos).
 
+## Mejorar calidad
+
+Con los modelos de tu equipo hay una **segunda pasada** opcional (lo que en otros programas se llama «hires fix»): la imagen se amplía con un escalador y el mismo modelo la repasa a más resolución. Es donde aparecen el detalle fino de piel, pelo, ojos o texto que a 1 megapíxel no cabe. Se usa de dos formas:
+
+- **Al generar:** marca «Mejorar calidad» debajo del prompt. Eliges cuánto ampliar (×1,5 o ×2) y cuánto «detalle nuevo» puede añadir: bajo (0,2–0,3) afina sin cambiar nada; alto (0,5–0,6) inventa más detalle y puede mover cosas pequeñas. Por defecto 0,35.
+- **Después:** en cualquier resultado, el botón **«Mejorar calidad»**. La imagen entra como punto de partida casi intacta y todo el trabajo lo hace la segunda pasada, así que sirve para cualquier imagen del historial, también las de Klein. Usa el modelo de la imagen si es de tu equipo y genera; si no, el que tengas elegido, o el primero disponible entre Qwen-Image 2.1, Chroma y FLUX dev.
+
+La segunda pasada usa la mitad de pasos que la primera, pero a ×2 son cuatro veces más píxeles: cuenta con que tarde bastante más. El tamaño final se limita a 2560 px de lado para no ahogar el motor.
+
+El escalador es **4x-UltraSharp** ([Kim2091/UltraSharp](https://huggingface.co/Kim2091/UltraSharp), ESRGAN, 67 MB, licencia CC BY-NC-SA 4.0). Se descarga desde el propio bloque o desde «Descargar todo», a `models/upscale_models/`. Para que el motor lo encuentre tiene que arrancar con `--hires-upscalers-dir models/upscale_models`: la web añade esa opción a tu `start-server.local.bat` sin tocar lo demás, y después hay que **cerrar la ventana del motor y volver a abrir «Iniciar AI Image.bat»** una vez. Mientras el motor no lo vea, la web amplía con Lanczos, que funciona pero da peor resultado, y te lo dice.
+
 ## Descargar todo
 
 El botón **«Descargar todo»** de arriba abre una lista con todo lo que la web puede bajar (traductor, Klein, el motor y cada modelo) y lo que ya tienes. Marcas lo que quieras y se descarga seguido, con una sola barra, velocidad, tiempo restante y el archivo que está bajando. Los archivos que comparten varios modelos se cuentan una sola vez. Puedes cerrar la ventana y la descarga sigue (el botón de arriba enseña el porcentaje y lo que queda); con «Pausar» se para, y al volver a pulsar continúa donde se quedó.
