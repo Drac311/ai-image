@@ -93,7 +93,9 @@ No son lo mismo y conviene saber cuál usar.
 
 ### El pincel
 
-Cualquiera de los modelos que se ejecutan en tu equipo acepta una máscara: pintas encima la zona a cambiar y el resto de la foto se queda intacto, píxel por píxel. Con pincel y borrador, grosor regulable y «Limpiar» para empezar de nuevo. Si no pintas nada no se manda máscara, así que el comportamiento de siempre no cambia.
+**El pincel necesita uno de los modelos que se ejecutan en tu equipo** (Kontext, Qwen Edit, Qwen sin censura o Chroma), que son los que llevan la etiqueta «Pincel» en la lista. Klein se ejecuta dentro del navegador y no sabe pintar zonas: reescribe la imagen entera. Como Klein es el modelo que viene puesto de serie, al subir una imagen con él la web te lo dice y te ofrece el cambio en un clic.
+
+En cualquiera de esos cuatro: pintas encima la zona a cambiar y el resto de la foto se queda intacto, píxel por píxel. Con pincel y borrador, grosor regulable y «Limpiar» para empezar de nuevo. Si no pintas nada no se manda máscara, así que el comportamiento de siempre no cambia.
 
 Lo que hace la máscara depende del modelo, y no es lo mismo:
 

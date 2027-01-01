@@ -206,7 +206,7 @@ function renderModels() {
       b.className = "model";
       b.dataset.id = m.id;
       b.setAttribute("role", "radio");
-      const tags = [m.modes.includes("generate") ? "Generar" : "", m.modes.includes("edit") ? "Editar" : ""].filter(Boolean);
+      const tags = [m.modes.includes("generate") ? "Generar" : "", m.modes.includes("edit") ? "Editar" : "", m.inpaint ? "Pincel" : ""].filter(Boolean);
       b.innerHTML =
         `<span class="model-name">${m.name}</span>` +
         `<span class="badge ${m.engine}">${m.engine === "browser" ? "Navegador" : "Tu equipo"}</span>` +
@@ -581,10 +581,16 @@ function applyMode() {
   $("cropHint").hidden = m.engine !== "browser";
   $("strengthField").hidden = !(edit && m.strength);
   const canPaint = edit && m.engine === "local" && !!m.inpaint && !!state.input;
+  // Si hay imagen y el modelo no sabe pintar, se dice por qué y se ofrece el cambio. Antes
+  // simplemente no aparecía nada, y con Klein puesto de serie eso parecía que el pincel no existía.
+  const noPaint = edit && !!state.input && !canPaint;
+  $("noPaint").hidden = !noPaint;
+  if (noPaint) renderNoPaint(m);
   $("brushBar").hidden = !canPaint;
   $("maskCanvas").hidden = !canPaint;
   $("crop").classList.toggle("painting", canPaint);
   $("brushRing").hidden = !canPaint || brush.mode === "move";
+  $("cropExpand").hidden = !canPaint;
   if (canPaint) { clampPan(); applyView(); } else { $("cropPan").style.transform = ""; closeBig(); }
   $("promptLabel").textContent = repaint ? "Describe la imagen que quieres" : edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
   $("prompt").placeholder = repaint
@@ -795,6 +801,22 @@ function clampPan() {
   const cw = crop.clientWidth, ch = crop.clientHeight;
   view.x = w <= cw ? (cw - w) / 2 : Math.min(0, Math.max(cw - w, view.x));
   view.y = h <= ch ? (ch - h) / 2 : Math.min(0, Math.max(ch - h, view.y));
+}
+
+function renderNoPaint(m) {
+  $("noPaintWhy").textContent = m.engine === "browser"
+    ? `${m.name} se ejecuta dentro del navegador y no puede pintar zonas concretas: reescribe la imagen entera.`
+    : `${m.name} solo crea imágenes desde texto, no puede pintar sobre una que ya tengas.`;
+  const picks = $("noPaintPicks");
+  picks.replaceChildren(...MODELS.filter((x) => x.inpaint).map((x) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tool";
+    b.textContent = x.short;
+    b.title = x.desc;
+    b.addEventListener("click", () => { selectModel(x.id); setMode("edit"); });
+    return b;
+  }));
 }
 
 /* La vista ampliada no duplica nada: se mudan el recuadro y la barra del pincel al diálogo y
@@ -1358,8 +1380,30 @@ function bind() {
   $("zoomOut").addEventListener("click", () => { const r = $("crop").getBoundingClientRect(); zoomAt(1 / 1.35, r.left + r.width / 2, r.top + r.height / 2); });
   $("zoomReset").addEventListener("click", resetView);
   $("brushBig").addEventListener("click", openBig);
+  $("cropExpand").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); openBig(); });
+  mc.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); if (!$("bigDlg").open) openBig(); });
   $("bigClose").addEventListener("click", closeBig);
   $("bigDlg").addEventListener("close", restoreBig);
+  // Atajos de pintor mientras la vista ampliada está abierta
+  $("bigDlg").addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    const size = (d) => {
+      const s = $("brushSize");
+      s.value = Math.max(Number(s.min), Math.min(Number(s.max), Number(s.value) + d));
+      s.dispatchEvent(new Event("input"));
+    };
+    if (k === "b") setTool("paint");
+    else if (k === "e") setTool("erase");
+    else if (k === "m") setTool("move");
+    else if (k === "[") size(-Math.max(1, Math.round(brush.size * 0.2)));
+    else if (k === "]") size(Math.max(1, Math.round(brush.size * 0.2)));
+    else if (k === "0") resetView();
+    else if (k === "+" || k === "=") $("zoomIn").click();
+    else if (k === "-") $("zoomOut").click();
+    else return;
+    e.preventDefault();
+  });
   $("size").addEventListener("change", () => store.set("size", $("size").value));
   $("translate").addEventListener("change", () => {
     store.set("translate", $("translate").checked);

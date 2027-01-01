@@ -9,7 +9,7 @@
   <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
-  <link rel="stylesheet" href="assets/styles.css?v=13">
+  <link rel="stylesheet" href="assets/styles.css?v=14">
 </head>
 <body>
   <header class="topbar">
@@ -93,12 +93,17 @@
             <span>También puedes pegarla con Ctrl+V · PNG, JPG, WebP</span>
           </div>
           <div class="drop-preview" id="dropPreview" hidden>
-            <div class="crop" id="crop"><div class="crop-pan" id="cropPan"><div class="crop-inner"><img id="inputImg" alt="Imagen de entrada"><canvas id="maskCanvas" hidden></canvas><div class="crop-box" id="cropBox"></div></div></div><div class="brush-ring" id="brushRing" hidden></div></div>
+            <div class="crop" id="crop"><div class="crop-pan" id="cropPan"><div class="crop-inner"><img id="inputImg" alt="Imagen de entrada"><canvas id="maskCanvas" hidden></canvas><div class="crop-box" id="cropBox"></div></div></div><div class="brush-ring" id="brushRing" hidden></div><button type="button" class="expand" id="cropExpand" hidden title="Ampliar para pintar (doble clic en la imagen)" aria-label="Ampliar para pintar">⤢</button></div>
             <div class="drop-meta"><span id="inputMeta"></span>
               <button type="button" class="link" id="clearInput">Quitar</button>
             </div>
           </div>
         </label>
+        <div class="nopaint" id="noPaint" hidden>
+          <p id="noPaintWhy"></p>
+          <p class="nopaint-ask">Para pintar la zona exacta que quieres cambiar, cambia a uno de estos:</p>
+          <div class="brush-tools" id="noPaintPicks"></div>
+        </div>
         <div class="brush" id="brushBar" hidden>
           <button type="button" class="primary wide" id="brushBig">Ampliar para pintar</button>
           <div class="brush-row">
@@ -123,7 +128,7 @@
               <button type="button" class="tool" id="zoomReset">Ajustar</button>
             </div>
           </div>
-          <p class="hint-left" id="brushHint">Pinta encima la zona que quieres cambiar. Lo que dejes sin pintar se queda igual. Con la rueda del ratón haces zoom, y con «Mover» arrastras la imagen.</p>
+          <p class="hint-left" id="brushHint">Pinta encima la zona que quieres cambiar; lo que dejes sin pintar se queda igual. Rueda del ratón para el zoom, «Mover» (o Shift) para arrastrar. En la vista ampliada: <b>B</b> pincel, <b>E</b> borrador, <b>M</b> mover, <b>[</b> y <b>]</b> grosor, <b>0</b> encuadre.</p>
         </div>
         <p class="hint-left" id="cropHint">Klein usa el recorte cuadrado central de la imagen.</p>
       </section>
@@ -337,7 +342,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v13 · 1 ene 2027, 18:05</div>
-  <script type="module" src="assets/app.js?v=13"></script>
+  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v14 · 1 ene 2027, 18:25</div>
+  <script type="module" src="assets/app.js?v=14"></script>
 </body>
 </html>
