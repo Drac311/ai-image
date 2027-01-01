@@ -352,13 +352,34 @@ div.conn { cursor: default; }
 /* Pincel de inpainting */
 #maskCanvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.5; touch-action: none; }
 .crop-pan { width: max-content; max-width: 100%; transform-origin: 0 0; }
-.crop.painting .crop-pan { max-width: none; }
-/* Al pintar, el recuadro pasa a ser una ventana fija: la imagen se amplía y se mueve dentro. */
-.crop.painting { height: 380px; align-items: flex-start; touch-action: none; }
-.crop.painting img { max-height: none; height: 380px; width: auto; }
+/* Al pintar, el recuadro pasa a ser una ventana: la imagen la llena y se mueve dentro. El centrado
+   lo hace el desplazamiento por JS, no flex, o se sumarían los dos y la imagen quedaría descuadrada. */
+.crop.painting { height: 380px; justify-content: flex-start; align-items: flex-start; touch-action: none; }
+.crop.painting .crop-pan { max-width: none; height: 100%; }
+.crop.painting .crop-inner { max-width: none; height: 100%; }
+.crop.painting img { max-width: none; max-height: none; height: 100%; width: auto; }
 .crop.painting #maskCanvas { max-height: none; cursor: crosshair; }
 .crop.painting.moving #maskCanvas { cursor: grab; }
 .crop.painting.moving.grabbing #maskCanvas { cursor: grabbing; }
+/* Vista ampliada: el recuadro y la barra del pincel se mudan aquí y vuelven al cerrar,
+   así que el lienzo, la máscara y los botones siguen siendo exactamente los mismos. */
+.big { width: 96vw; max-width: 96vw; height: 94vh; max-height: 94vh; padding: 0; border: 1px solid var(--line);
+  border-radius: var(--r); background: var(--panel); color: var(--text); overflow: hidden; }
+.big::backdrop { background: rgba(0, 0, 0, 0.75); }
+.big[open] { display: flex; flex-direction: column; }
+.big-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-bottom: 1px solid var(--line); flex: none; }
+.big-stage { flex: 1; min-height: 0; display: flex; background: #0a0a0b; }
+.big-stage .crop { flex: 1; border-radius: 0; }
+.big-stage .crop.painting { height: 100%; }
+.big-tools { flex: none; padding: 10px 16px; border-top: 1px solid var(--line); }
+.big-tools #brushBig { display: none; }
+/* En la vista ampliada hay sitio de sobra a lo ancho: todo en una línea deja más alto al lienzo. */
+.big-tools .brush { margin-top: 0; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
+.big-tools .brush-row { width: auto; flex: 0 1 auto; justify-content: flex-start; }
+.big-tools .brush-row input[type="range"] { flex: 0 0 200px; }
+.big-tools #brushHint { flex-basis: 100%; margin: 0; }
+.wide { width: 100%; }
 .brush-ring {
   position: absolute; border: 1px solid #fff; border-radius: 50%; pointer-events: none;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8); transform: translate(-50%, -50%); z-index: 2;
@@ -377,7 +398,7 @@ div.conn { cursor: default; }
 #trOut { margin-top: 6px; min-height: 1.2em; }
 #trOut b { color: var(--text); font-weight: 600; }
 .brush { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.brush-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.brush-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .brush-row input[type="range"] { flex: 1; }
 .brush-tools { display: flex; gap: 6px; }
 .tool {

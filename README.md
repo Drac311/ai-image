@@ -104,7 +104,9 @@ Por dentro, la máscara es un PNG en blanco y negro donde el blanco marca lo que
 
 ### Zoom y precisión
 
-Al entrar en modo pintura el recuadro se convierte en una ventana fija y la imagen se amplía y se arrastra dentro. Con la **rueda del ratón** haces zoom sobre el punto que señalas, con los botones **−/+** desde el centro, **Ajustar** vuelve al encuadre completo, y con la herramienta **Mover** (o arrastrando con Shift, o con el botón central) desplazas la imagen.
+La columna de la izquierda es estrecha, así que para pintar de verdad está el botón **«Ampliar para pintar»**: abre la imagen casi a pantalla completa con las mismas herramientas debajo. No se duplica nada, se mudan allí el recuadro y la barra del pincel y vuelven a su sitio al cerrar, de modo que lo que ya hubieras pintado sigue intacto. Se cierra con **Esc** o con «Cerrar».
+
+Dentro (y también en la vista pequeña) la imagen llena la ventana y se mueve por debajo. Con la **rueda del ratón** haces zoom sobre el punto que señalas, con los botones **−/+** desde el centro, **Ajustar** vuelve al encuadre completo, y con la herramienta **Mover** (o arrastrando con Shift, o con el botón central) desplazas la imagen.
 
 El grosor del pincel se mide en píxeles de pantalla, así que **cuanto más te acercas, menos píxeles reales cubre el mismo pincel**. El indicador junto al deslizador enseña las dos cifras: `6 · 4 px` significa un pincel de 6 px en pantalla que está pintando 4 píxeles reales de la imagen. Con el zoom al máximo y el grosor al mínimo se pinta casi píxel a píxel. El anillo que sigue al cursor marca exactamente lo que se va a pintar.
 

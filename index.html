@@ -9,7 +9,7 @@
   <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
-  <link rel="stylesheet" href="assets/styles.css?v=12">
+  <link rel="stylesheet" href="assets/styles.css?v=13">
 </head>
 <body>
   <header class="topbar">
@@ -100,6 +100,7 @@
           </div>
         </label>
         <div class="brush" id="brushBar" hidden>
+          <button type="button" class="primary wide" id="brushBig">Ampliar para pintar</button>
           <div class="brush-row">
             <div class="brush-tools" role="group" aria-label="Herramienta">
               <button type="button" class="tool is-on" id="brushPaint" aria-pressed="true">Pincel</button>
@@ -326,8 +327,17 @@
     </form>
   </dialog>
 
+  <dialog class="big" id="bigDlg">
+    <div class="big-head">
+      <strong>Pinta la zona que quieres cambiar</strong>
+      <button type="button" class="tool" id="bigClose">Cerrar</button>
+    </div>
+    <div class="big-stage" id="bigStage"></div>
+    <div class="big-tools" id="bigTools"></div>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v12 · 1 ene 2027, 17:45</div>
-  <script type="module" src="assets/app.js?v=12"></script>
+  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v13 · 1 ene 2027, 18:05</div>
+  <script type="module" src="assets/app.js?v=13"></script>
 </body>
 </html>

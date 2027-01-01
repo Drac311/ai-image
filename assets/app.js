@@ -585,7 +585,7 @@ function applyMode() {
   $("maskCanvas").hidden = !canPaint;
   $("crop").classList.toggle("painting", canPaint);
   $("brushRing").hidden = !canPaint || brush.mode === "move";
-  if (canPaint) { clampPan(); applyView(); } else { $("cropPan").style.transform = ""; }
+  if (canPaint) { clampPan(); applyView(); } else { $("cropPan").style.transform = ""; closeBig(); }
   $("promptLabel").textContent = repaint ? "Describe la imagen que quieres" : edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
   $("prompt").placeholder = repaint
     ? "Retrato al óleo de la misma persona, luz cálida de estudio"
@@ -795,6 +795,26 @@ function clampPan() {
   const cw = crop.clientWidth, ch = crop.clientHeight;
   view.x = w <= cw ? (cw - w) / 2 : Math.min(0, Math.max(cw - w, view.x));
   view.y = h <= ch ? (ch - h) / 2 : Math.min(0, Math.max(ch - h, view.y));
+}
+
+/* La vista ampliada no duplica nada: se mudan el recuadro y la barra del pincel al diálogo y
+   vuelven a su sitio al cerrar, así que el lienzo y lo ya pintado siguen siendo los mismos. */
+function openBig() {
+  if ($("bigDlg").open) return;
+  $("bigStage").append($("crop"));
+  $("bigTools").append($("brushBar"));
+  $("bigDlg").showModal();
+  requestAnimationFrame(() => { clampPan(); applyView(); });
+}
+
+function closeBig() {
+  if ($("bigDlg").open) $("bigDlg").close();
+}
+
+function restoreBig() {
+  $("dropPreview").prepend($("crop"));
+  $("inputBlock").insertBefore($("brushBar"), $("cropHint"));
+  requestAnimationFrame(() => { clampPan(); applyView(); });
 }
 
 function resetView() {
@@ -1337,6 +1357,9 @@ function bind() {
   $("zoomIn").addEventListener("click", () => { const r = $("crop").getBoundingClientRect(); zoomAt(1.35, r.left + r.width / 2, r.top + r.height / 2); });
   $("zoomOut").addEventListener("click", () => { const r = $("crop").getBoundingClientRect(); zoomAt(1 / 1.35, r.left + r.width / 2, r.top + r.height / 2); });
   $("zoomReset").addEventListener("click", resetView);
+  $("brushBig").addEventListener("click", openBig);
+  $("bigClose").addEventListener("click", closeBig);
+  $("bigDlg").addEventListener("close", restoreBig);
   $("size").addEventListener("change", () => store.set("size", $("size").value));
   $("translate").addEventListener("change", () => {
     store.set("translate", $("translate").checked);
