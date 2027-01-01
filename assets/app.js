@@ -54,14 +54,14 @@ const MODELS = [
     desc: "Rápido y sin instalar nada: se ejecuta dentro del navegador.", steps: [1, 8, 4] },
   { id: "flux-dev", name: "FLUX.1 [dev]", short: "FLUX dev", engine: "local", quant: "Q8 · 8 bits", modes: ["generate"],
     desc: "Máxima calidad creando imágenes desde texto.", steps: [8, 50, 20], guidance: [1, 8, 3.5] },
-  { id: "flux-kontext", name: "FLUX.1 Kontext [dev]", short: "Kontext", engine: "local", quant: "Q8 · 8 bits", modes: ["edit", "generate"],
+  { id: "flux-kontext", inpaint: true, name: "FLUX.1 Kontext [dev]", short: "Kontext", engine: "local", quant: "Q8 · 8 bits", modes: ["edit", "generate"],
     desc: "Edita con instrucciones manteniendo personajes y estilo.", steps: [8, 50, 20], guidance: [1, 8, 2.5] },
-  { id: "qwen-edit", name: "Qwen-Image-Edit", short: "Qwen Edit", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
+  { id: "qwen-edit", inpaint: true, name: "Qwen-Image-Edit", short: "Qwen Edit", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
     desc: "Edición precisa; muy bueno cambiando texto dentro de la imagen.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
-  { id: "chroma", name: "Chroma1-HD", short: "Chroma", engine: "local", quant: "Q8 · 8 bits", modes: ["generate", "edit"],
+  { id: "chroma", inpaint: true, name: "Chroma1-HD", short: "Chroma", engine: "local", quant: "Q8 · 8 bits", modes: ["generate", "edit"],
     desc: "Sin censura: reaprende la anatomía y los estilos que FLUX dev no llegó a entrenar.", steps: [10, 50, 26], guidance: [1, 8, 3],
     negative: true, editMode: "img2img", strength: [0.2, 0.95, 0.6] },
-  { id: "qwen-edit-ablit", name: "Qwen-Image-Edit sin censura", short: "Qwen sin censura", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
+  { id: "qwen-edit-ablit", inpaint: true, name: "Qwen-Image-Edit sin censura", short: "Qwen sin censura", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
     desc: "El mismo Qwen Edit, con el codificador abliterado: no reinterpreta ni suaviza lo que le pides.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
 ];
 const modelById = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
@@ -577,6 +577,10 @@ function applyMode() {
   $("inputBlock").hidden = !edit;
   $("cropHint").hidden = m.engine !== "browser";
   $("strengthField").hidden = !(edit && m.strength);
+  const canPaint = edit && m.engine === "local" && !!m.inpaint && !!state.input;
+  $("brushBar").hidden = !canPaint;
+  $("maskCanvas").hidden = !canPaint;
+  $("crop").classList.toggle("painting", canPaint);
   $("promptLabel").textContent = repaint ? "Describe la imagen que quieres" : edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
   $("prompt").placeholder = repaint
     ? "Retrato al óleo de la misma persona, luz cálida de estudio"
@@ -653,6 +657,7 @@ async function setInput(blob, name = "imagen") {
   if (!dims) { URL.revokeObjectURL(url); toast("No se pudo leer la imagen."); return; }
   clearInput(true);
   state.input = { blob, url, name, ...dims };
+  resetMask();
   $("inputImg").src = url;
   const kb = blob.size / 1024;
   $("inputMeta").textContent = `${dims.w}×${dims.h} · ${kb < 1024 ? Math.round(kb) + " KB" : (kb / 1024).toFixed(1) + " MB"}`;
@@ -686,7 +691,90 @@ function clearInput(silent) {
   $("inputImg").removeAttribute("src");
   $("dropEmpty").hidden = false;
   $("dropPreview").hidden = true;
+  resetMask();
   if (!silent) updateRunState();
+}
+
+/* ---------- Pincel de inpainting ---------- */
+
+// Dos lienzos del mismo tamaño. El visible se ve teñido encima de la foto; el de datos guarda la
+// máscara como la espera sd-server: blanco donde hay que repintar, negro donde se respeta el original.
+const brush = { view: null, data: null, mode: "paint", size: 44, drawing: false, last: null, painted: false };
+
+/** La máscara no necesita los megapíxeles de la foto: el servidor la reescala al tamaño de salida. */
+function maskSize(w, h) {
+  const s = Math.min(1, Math.sqrt((1536 * 1536) / (w * h)));
+  return [Math.max(64, Math.round(w * s)), Math.max(64, Math.round(h * s))];
+}
+
+function resetMask() {
+  const c = $("maskCanvas"), d = state.input;
+  brush.view = brush.data = null;
+  brush.painted = false;
+  brush.drawing = false;
+  brush.last = null;
+  if (!d) return;
+  const [w, h] = maskSize(d.w, d.h);
+  c.width = w; c.height = h;
+  brush.view = c.getContext("2d");
+  brush.view.clearRect(0, 0, w, h);
+  const off = document.createElement("canvas");
+  off.width = w; off.height = h;
+  brush.data = off.getContext("2d");
+  brush.data.fillStyle = "#000";
+  brush.data.fillRect(0, 0, w, h);
+}
+
+function setTool(mode) {
+  brush.mode = mode;
+  for (const [id, on] of [["brushPaint", mode === "paint"], ["brushErase", mode === "erase"]]) {
+    $(id).classList.toggle("is-on", on);
+    $(id).setAttribute("aria-pressed", String(on));
+  }
+}
+
+function brushPoint(e) {
+  const c = $("maskCanvas"), r = c.getBoundingClientRect();
+  return [((e.clientX - r.left) / r.width) * c.width, ((e.clientY - r.top) / r.height) * c.height];
+}
+
+function strokeTo(p) {
+  if (!brush.view || !brush.data) return;
+  const c = $("maskCanvas");
+  const shown = c.getBoundingClientRect().width || c.width;
+  // El grosor se mide sobre lo que se ve, para que el pincel se sienta igual en cualquier foto.
+  const w = Math.max(1, brush.size * (c.width / shown));
+  const erase = brush.mode === "erase";
+  for (const [ctx, color, op] of [
+    [brush.view, "#ff3366", erase ? "destination-out" : "source-over"],
+    [brush.data, erase ? "#000" : "#fff", "source-over"],
+  ]) {
+    ctx.globalCompositeOperation = op;
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.lineWidth = w;
+    ctx.lineCap = ctx.lineJoin = "round";
+    ctx.beginPath();
+    if (brush.last) {
+      ctx.moveTo(brush.last[0], brush.last[1]);
+      ctx.lineTo(p[0], p[1]);
+      ctx.stroke();
+    } else {
+      ctx.arc(p[0], p[1], w / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+  brush.last = p;
+  if (!erase) brush.painted = true;
+}
+
+/** Null si no hay nada pintado, incluso si se pintó y luego se borró todo. */
+function maskDataUrl() {
+  if (!brush.data || !brush.painted) return null;
+  const { width: w, height: h } = brush.data.canvas;
+  const px = brush.data.getImageData(0, 0, w, h).data;
+  for (let i = 0; i < px.length; i += 4) if (px[i] > 127) return brush.data.canvas.toDataURL("image/png");
+  return null;
 }
 
 /** Tamaño de salida para editar con un modelo grande: el de la imagen, a ~1 megapíxel. */
@@ -785,6 +873,7 @@ async function run() {
     const out = m.engine === "browser"
       ? await E.run({ prompt: promptUsed, width, height, steps, seed, reference, signal: ctrl.signal, onEvent: onKleinEvent })
       : await L.run(m.id, { prompt: promptUsed, negative: negativeUsed, width, height, steps, seed, guidance, strength, reference,
+          mask: edit && m.inpaint ? maskDataUrl() : null,
           signal: ctrl.signal, detected: state.detected, onEvent: (p) => setProgress(p) });
     const elapsed = (performance.now() - state.job.t0) / 1000;
     const item = {
@@ -1070,6 +1159,36 @@ function bind() {
   $("steps").addEventListener("input", () => { $("stepsOut").textContent = $("steps").value; store.set("steps:" + cur().id, Number($("steps").value)); });
   $("guidance").addEventListener("input", () => { $("guidanceOut").textContent = Number($("guidance").value).toFixed(1); store.set("guidance:" + cur().id, Number($("guidance").value)); });
   $("strength").addEventListener("input", () => { $("strengthOut").textContent = Number($("strength").value).toFixed(2); store.set("strength:" + cur().id, Number($("strength").value)); });
+
+  // El preview vive dentro de un <label>, así que cada gesto del pincel tiene que frenarse aquí
+  // o el navegador abriría el diálogo de archivos en mitad del trazo.
+  const mc = $("maskCanvas");
+  mc.addEventListener("pointerdown", (e) => {
+    if (mc.hidden) return;
+    e.preventDefault(); e.stopPropagation();
+    try { mc.setPointerCapture(e.pointerId); } catch {}
+    brush.drawing = true;
+    brush.last = null;
+    strokeTo(brushPoint(e));
+  });
+  mc.addEventListener("pointermove", (e) => {
+    if (!brush.drawing) return;
+    e.preventDefault(); e.stopPropagation();
+    strokeTo(brushPoint(e));
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) {
+    mc.addEventListener(ev, (e) => {
+      if (!brush.drawing) return;
+      e.preventDefault(); e.stopPropagation();
+      brush.drawing = false;
+      brush.last = null;
+    });
+  }
+  mc.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); });
+  $("brushPaint").addEventListener("click", () => setTool("paint"));
+  $("brushErase").addEventListener("click", () => setTool("erase"));
+  $("brushClear").addEventListener("click", () => { resetMask(); setTool("paint"); });
+  $("brushSize").addEventListener("input", () => { brush.size = Number($("brushSize").value); });
   $("size").addEventListener("change", () => store.set("size", $("size").value));
   $("translate").addEventListener("change", () => store.set("translate", $("translate").checked));
   $("seedRandom").addEventListener("click", () => { $("seed").value = ""; toast("Semilla aleatoria."); });

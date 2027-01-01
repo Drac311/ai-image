@@ -9,7 +9,7 @@
   <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
-  <link rel="stylesheet" href="assets/styles.css?v=10">
+  <link rel="stylesheet" href="assets/styles.css?v=11">
 </head>
 <body>
   <header class="topbar">
@@ -93,12 +93,26 @@
             <span>También puedes pegarla con Ctrl+V · PNG, JPG, WebP</span>
           </div>
           <div class="drop-preview" id="dropPreview" hidden>
-            <div class="crop"><div class="crop-inner"><img id="inputImg" alt="Imagen de entrada"><div class="crop-box" id="cropBox"></div></div></div>
+            <div class="crop" id="crop"><div class="crop-inner"><img id="inputImg" alt="Imagen de entrada"><canvas id="maskCanvas" hidden></canvas><div class="crop-box" id="cropBox"></div></div></div>
             <div class="drop-meta"><span id="inputMeta"></span>
               <button type="button" class="link" id="clearInput">Quitar</button>
             </div>
           </div>
         </label>
+        <div class="brush" id="brushBar" hidden>
+          <div class="brush-row">
+            <div class="brush-tools" role="group" aria-label="Herramienta">
+              <button type="button" class="tool is-on" id="brushPaint" aria-pressed="true">Pincel</button>
+              <button type="button" class="tool" id="brushErase" aria-pressed="false">Borrador</button>
+            </div>
+            <button type="button" class="link" id="brushClear">Limpiar</button>
+          </div>
+          <div class="brush-row">
+            <label class="label" for="brushSize">Grosor</label>
+            <input id="brushSize" type="range" min="8" max="140" step="2" value="44">
+          </div>
+          <p class="hint-left" id="brushHint">Pinta encima la zona que quieres cambiar. Lo que dejes sin pintar se queda igual.</p>
+        </div>
         <p class="hint-left" id="cropHint">Klein usa el recorte cuadrado central de la imagen.</p>
       </section>
 
@@ -284,7 +298,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v10 · 11 dic 2026, 17:55</div>
-  <script type="module" src="assets/app.js?v=10"></script>
+  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v11 · 1 ene 2027, 17:20</div>
+  <script type="module" src="assets/app.js?v=11"></script>
 </body>
 </html>

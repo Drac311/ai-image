@@ -91,6 +91,17 @@ No son lo mismo y conviene saber cuál usar.
 
 **Repintando** (Chroma, pestaña «Editar»): no entiende órdenes. Describes *la imagen completa que quieres* y el modelo repinta la tuya guiándose por esa descripción. El control está en «Fuerza del cambio»: por debajo de 0,4 casi no cambia nada, 0,6 es el equilibrio, y por encima de 0,8 ya se parece poco al original. Es la única forma de editar sin censura a nivel de pesos, porque Chroma sí conoce lo que los otros no aprendieron.
 
+### El pincel
+
+Cualquiera de los modelos que se ejecutan en tu equipo acepta una máscara: pintas encima la zona a cambiar y el resto de la foto se queda intacto, píxel por píxel. Con pincel y borrador, grosor regulable y «Limpiar» para empezar de nuevo. Si no pintas nada no se manda máscara, así que el comportamiento de siempre no cambia.
+
+Lo que hace la máscara depende del modelo, y no es lo mismo:
+
+- **En Chroma** acota el repintado. Sin máscara se rehace la imagen entera; con ella solo la zona pintada, y «Fuerza del cambio» sigue decidiendo cuánto. Es lo que convierte a Chroma en un editor preciso en vez de un transformador de fotos enteras.
+- **En Kontext y Qwen** acota la instrucción. La foto sigue entrando como referencia (es lo que lee la orden), pero el cambio no puede salirse de lo pintado. Ahí la fuerza se fija en 1: quien limita el resultado es la máscara, no la fuerza.
+
+Por dentro, la máscara es un PNG en blanco y negro donde el blanco marca lo que se repinta, que es la convención de stable-diffusion.cpp. Viaja siempre junto a `init_image`, porque sd-server rechaza una máscara sin imagen de partida. El pincel no necesita los megapíxeles de la foto: el lienzo se limita a 1536 px de lado y el servidor lo reescala al tamaño de salida.
+
 ### Por qué hay un Qwen-Image-Edit «sin censura»
 
 En Qwen-Image-Edit la instrucción no la lee el modelo de difusión: la interpreta Qwen2.5-VL, que es un LLM de verdad y por tanto sí puede negarse o reescribir lo que le pides en algo más suave. Esa variante usa el mismo modelo de difusión, el mismo VAE y el mismo mmproj, y solo cambia ese codificador por la versión abliterada de [huihui-ai](https://huggingface.co/huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated). Como la abliteración solo toca la parte de texto y no la de visión, el mmproj es el mismo archivo: si ya tienes Qwen-Image-Edit, solo baja 4,7 GB.

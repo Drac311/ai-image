@@ -456,7 +456,7 @@ const STAGES = {
   vae_decode: "Decodificando la imagen…", encoding: "Guardando la imagen…", upscaling: "Ampliando…",
 };
 
-export async function run(id, { prompt, negative, width, height, steps, seed, guidance, strength, reference, signal, onEvent, detected }) {
+export async function run(id, { prompt, negative, width, height, steps, seed, guidance, strength, reference, mask, signal, onEvent, detected }) {
   const m = MODELS[id];
   const files = detected?.files || (await detect()).files || [];
   const models = pickFromServer(id, files);
@@ -474,13 +474,18 @@ export async function run(id, { prompt, negative, width, height, steps, seed, gu
   // punto de partida que repinta (img2img), y ahí la fuerza es lo que decide cuánto cambia.
   const img2img = m.editMode === "img2img";
   const refUrl = reference ? await toDataUrl(reference) : null;
+  // La máscara siempre viaja con init_image, porque sd-server la rechaza sin él. En los modelos de
+  // instrucciones la imagen va además como referencia, que es lo que lee la orden, y la fuerza se
+  // fija en 1 para que la zona pintada se rehaga entera: quien limita el cambio es la máscara.
+  const withInit = refUrl && (img2img || mask);
   const body = {
     prompt,
     negative_prompt: negative || "",
     width, height,
     seed,
     ref_images: refUrl && !img2img ? [refUrl] : [],
-    ...(refUrl && img2img ? { init_image: refUrl, strength } : {}),
+    ...(withInit ? { init_image: refUrl, strength: img2img ? strength : 1 } : {}),
+    ...(mask ? { mask_image: mask } : {}),
     sample_params: { sample_steps: steps, guidance: { [m.cfgKey || "distilled_guidance"]: guidance } },
     model: { recipe, models },
     output_format: "png",
