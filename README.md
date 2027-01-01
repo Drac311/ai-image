@@ -101,6 +101,8 @@ Técnicamente, su GGUF tiene la misma estructura que el oficial de leejet que re
 
 El botón **«Descargar todo»** de arriba abre una lista con todo lo que la web puede bajar (traductor, Klein, el motor y cada modelo) y lo que ya tienes. Marcas lo que quieras y se descarga seguido, con una sola barra, velocidad, tiempo restante y el archivo que está bajando. Los archivos que comparten varios modelos se cuentan una sola vez. Puedes cerrar la ventana y la descarga sigue (el botón de arriba enseña el porcentaje y lo que queda); con «Pausar» se para, y al volver a pulsar continúa donde se quedó.
 
+**Cortes y límites de Hugging Face.** Sin cuenta, Hugging Face limita cuántas descargas seguidas deja hacer y responde «429, espera». Además, en archivos de 13 GB es normal que la conexión se corte alguna vez. En los dos casos la web espera sola (5 s, 15 s, 30 s… hasta 5 min, o lo que pida Hugging Face) y sigue desde el byte en el que iba; la cuenta se reinicia cada vez que avanza, así que solo se rinde si pasa un buen rato sin bajar nada. Si algo falla de verdad, el motivo exacto se queda escrito en la lista.
+
 ## Las dos formas de editar
 
 No son lo mismo y conviene saber cuál usar.

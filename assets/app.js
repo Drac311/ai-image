@@ -342,8 +342,9 @@ function showDl(prefix, p, note) {
   $(prefix === "dl" ? "dlBar" : "lcDlBar").style.width = `${Math.min(100, (p.loaded / p.total) * 100)}%`;
   $(prefix === "dl" ? "dlText" : "lcDlText").textContent = note ||
     `${E.fmtBytes(p.loaded)} de ${E.fmtBytes(p.total)} · ${Math.floor((p.loaded / p.total) * 100)}%` + (p.file ? ` · ${p.file}` : "");
-  $(prefix === "dl" ? "dlSpeed" : "lcDlSpeed").textContent =
-    !note && p.speed > 0 ? `${E.fmtBytes(p.speed)}/s · ${fmtTime((p.total - p.loaded) / p.speed)}` : "";
+  $(prefix === "dl" ? "dlSpeed" : "lcDlSpeed").textContent = p.wait
+    ? `${p.reason}. Sigue sola en ${p.wait} s.`
+    : !note && p.speed > 0 ? `${E.fmtBytes(p.speed)}/s · ${fmtTime((p.total - p.loaded) / p.speed)}` : "";
 }
 
 async function downloadKlein() {
@@ -1348,7 +1349,7 @@ function toast(msg) {
 // Todo seguido, con una sola barra. El avance se suma en bytes de verdad (no en porcentajes por
 // pieza), que es lo que permite dar una velocidad y un tiempo restante que no mientan.
 const TR_BYTES = 80e6;
-const dl = { running: false, ctrl: null, items: [], total: 0, done: 0, samples: [], now: "", err: "" };
+const dl = { running: false, ctrl: null, items: [], total: 0, done: 0, samples: [], now: "", err: "", errors: {}, waitUntil: 0, waitWhy: "", tick: 0 };
 
 function fmtEta(s) {
   if (!isFinite(s) || s < 0) return "calculando…";
@@ -1384,6 +1385,10 @@ async function buildAllItems() {
   for (const it of items) {
     it.pick = it.missing > 0;
     it.state = it.missing > 0 ? "todo" : "have";
+    // El motivo del último fallo se conserva al recalcular la lista: antes se perdía y solo
+    // quedaba un «no se pudo descargar» sin explicación.
+    if (it.missing > 0 && dl.errors[it.key]) { it.state = "bad"; it.err = dl.errors[it.key]; }
+    if (!it.missing) delete dl.errors[it.key];
   }
   return items;
 }
@@ -1405,7 +1410,7 @@ function renderAll() {
       textContent: it.missing > 0 && it.missing < it.size ? `${E.fmtBytes(it.missing)} de ${E.fmtBytes(it.size)}` : E.fmtBytes(it.size) });
     const st = Object.assign(document.createElement("span"), { className: "st", textContent: ({
       have: "Ya lo tienes", todo: it.pick ? (it.missing < it.size ? "Pendiente · continúa donde se quedó" : "Pendiente") : "No se descargará",
-      run: "Descargando…", ok: "Descargado", bad: "Error: " + (it.err || ""), wait: "En cola",
+      run: "Descargando…", ok: "Descargado", bad: "Falló: " + (it.err || "") + (dl.running ? "" : " · Se reintentará al pulsar"), wait: "En cola",
     })[it.state] || "" });
     li.append(cb, nm, sz, st);
     return li;
@@ -1433,8 +1438,13 @@ function renderAllProgress() {
   $("allBar").style.width = (frac * 100).toFixed(1) + "%";
   $("allDone").textContent = `${E.fmtBytes(dl.done)} de ${E.fmtBytes(dl.total)} · ${Math.floor(frac * 100)} %`;
   $("allSpeed").textContent = dl.running ? (speed > 0 ? `${E.fmtBytes(speed)}/s` : "") : "";
-  $("allEta").textContent = dl.running ? "quedan " + fmtEta(speed > 0 ? (dl.total - dl.done) / speed : NaN) : (frac >= 1 ? "terminado" : "en pausa");
-  $("allNow").textContent = dl.running ? dl.now : "";
+  const waiting = dl.running && dl.waitUntil > Date.now();
+  $("allEta").textContent = dl.running
+    ? (waiting ? `esperando ${Math.ceil((dl.waitUntil - Date.now()) / 1000)} s` : "quedan " + fmtEta(speed > 0 ? (dl.total - dl.done) / speed : NaN))
+    : (frac >= 1 ? "terminado" : "en pausa");
+  $("allNow").textContent = !dl.running ? "" : waiting
+    ? `${dl.now}: ${dl.waitWhy}. Sigue sola en ${Math.ceil((dl.waitUntil - Date.now()) / 1000)} s, desde donde iba.`
+    : dl.now;
   // El botón de arriba enseña cómo va aunque la ventana esté cerrada
   const bar = $("allOpenBar");
   bar.hidden = !dl.running;
@@ -1483,6 +1493,7 @@ async function runAll() {
   state.downloading = { ctrl, id: "all", kind: "all" };
   renderModels(); renderLocal(); renderModel();
   addEventListener("beforeunload", warnUnload);
+  dl.tick = setInterval(renderAllProgress, 1000);
   try {
     for (const it of run) {
       if (ctrl.signal.aborted) break;
@@ -1490,26 +1501,32 @@ async function runAll() {
       dl.now = it.name;
       renderAll();
       let last = null;
-      const track = (loaded, file) => {
+      const track = (loaded, file, p) => {
         if (last === null) last = loaded;
         bumpAll(loaded - last);
         last = loaded;
         if (file) dl.now = `${it.name} · ${file}`;
+        if (p?.wait) { dl.waitUntil = Date.now() + p.wait * 1000; dl.waitWhy = p.reason; }
+        else if (p && !p.wait) dl.waitUntil = 0;
+        renderAllProgress();
       };
       try {
         if (it.key === "tr") await TR.load((f) => track(f * TR_BYTES));
-        else if (it.key === "klein") await E.downloadModel({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file) });
-        else if (it.key === "program") await L.installProgram({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file) });
-        else await L.downloadModel(it.key, { signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file) });
+        else if (it.key === "klein") await E.downloadModel({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file, p) });
+        else if (it.key === "program") await L.installProgram({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file, p) });
+        else await L.downloadModel(it.key, { signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file, p) });
         it.state = "ok";
         it.missing = 0;
+        delete dl.errors[it.key];
         if (it.key === "tr") { trCached = false; renderTr(null); }
         if (it.key === "klein") await refreshModel();
       } catch (err) {
         if (err?.name === "AbortError" || ctrl.signal.aborted) { it.state = "todo"; break; }
         it.state = "bad";
         it.err = err?.message || String(err);
+        dl.errors[it.key] = it.err;
       }
+      dl.waitUntil = 0;
       // Se cuadra el total con lo que de verdad quedaba de esta pieza
       const doneSoFar = run.filter((x) => x.state === "ok").reduce((a, x) => a + x._missing0, 0);
       if (doneSoFar > dl.done) bumpAll(doneSoFar - dl.done);
@@ -1517,11 +1534,13 @@ async function runAll() {
     }
   } finally {
     const paused = ctrl.signal.aborted;
+    clearInterval(dl.tick);
+    dl.waitUntil = 0;
     dl.running = false;
     state.downloading = null;
     removeEventListener("beforeunload", warnUnload);
     const bad = run.filter((it) => it.state === "bad");
-    dl.err = bad.length ? `No se pudo descargar: ${bad.map((it) => it.name).join(", ")}. Vuelve a pulsar para reintentarlo; lo demás ya está guardado.` : "";
+    dl.err = bad.length ? `No se pudo terminar: ${bad.map((it) => it.name).join(", ")}. El motivo de cada uno está en la lista. Lo descargado se conserva: al volver a pulsar sigue desde ahí.` : "";
     await refreshModel();
     await pollLocal(true);
     renderTr(TR.isLoaded() ? null : undefined);

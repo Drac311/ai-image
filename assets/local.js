@@ -446,6 +446,79 @@ export async function plan(ids) {
   return items;
 }
 
+const abortErr = () => Object.assign(new Error("Descarga en pausa"), { name: "AbortError" });
+const fatal = (msg) => Object.assign(new Error(msg), { fatal: true });
+// Esperas entre reintentos, en segundos. Se vuelve a empezar la cuenta cada vez que hay avance, así
+// que un archivo de 13 GB puede cortarse muchas veces y seguir: lo que para es no avanzar nada.
+const RETRY_WAITS = [5, 15, 30, 60, 90, 120, 180, 300];
+
+function waitFor(s, signal) {
+  return new Promise((res, rej) => {
+    const t = setTimeout(res, s * 1000);
+    signal?.addEventListener("abort", () => { clearTimeout(t); rej(abortErr()); }, { once: true });
+  });
+}
+
+/** Baja un archivo a su sitio de la carpeta, continuando lo que ya haya. Aguanta cortes de conexión
+ *  y el límite de Hugging Face para descargas sin cuenta (HTTP 429): espera y sigue desde el byte
+ *  en el que iba, en vez de darlo por fallido a la primera como hacía antes. */
+export async function downloadFile(fh, f, { signal, onBytes, onWait } = {}) {
+  const name = f.rel.split("/").pop();
+  let attempt = 0;
+  for (;;) {
+    if (signal?.aborted) throw abortErr();
+    let start = (await fh.getFile()).size;
+    if (start === f.size) return;
+    if (start > f.size) start = 0;
+    let reason = "", retryAfter = 0, progressed = false;
+    try {
+      const res = await fetch(f.url, { signal, headers: start ? { Range: `bytes=${start}-` } : undefined });
+      if (res.status === 401 || res.status === 403)
+        throw fatal(`Hugging Face no deja descargar ${name} sin cuenta. Descárgalo desde ${f.url} y ponlo en models/${f.rel}.`);
+      if (res.status === 404) throw fatal(`${name} ya no está en Hugging Face (error 404).`);
+      if (res.status === 416 && start > 0) { start = 0; reason = "el servidor no aceptó continuar; empieza de nuevo"; }
+      else if (!res.ok) {
+        reason = res.status === 429 ? "Hugging Face pide esperar un poco (demasiadas descargas seguidas sin cuenta)"
+          : `el servidor respondió ${res.status}`;
+        retryAfter = Number(res.headers.get("retry-after")) || 0;
+        res.body?.cancel().catch(() => {});
+      } else {
+        if (start && res.status !== 206) start = 0;
+        const w = await fh.createWritable({ keepExistingData: start > 0 });
+        if (start) await w.seek(start);
+        let loaded = start;
+        const reader = res.body.getReader();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            await w.write(value);
+            loaded += value.byteLength;
+            progressed = true;
+            onBytes?.(loaded);
+          }
+        } finally {
+          await w.close().catch(() => {}); // lo descargado se guarda aunque se corte
+        }
+        if (loaded >= f.size) return;
+        reason = "se cortó la conexión";
+      }
+    } catch (e) {
+      if (e.fatal) throw e;
+      if (e.name === "AbortError" || signal?.aborted) throw abortErr();
+      if (e.name === "QuotaExceededError") throw fatal(`No queda espacio en el disco para ${name}.`);
+      if (e.name === "NotAllowedError" || e.name === "SecurityError") throw fatal(`El navegador ya no deja escribir en la carpeta (${e.message}). Vuelve a darle permiso.`);
+      reason = `se perdió la conexión (${e.message || e})`;
+    }
+    if (progressed) attempt = 0;
+    if (attempt >= RETRY_WAITS.length)
+      throw new Error(`No se pudo descargar ${name}: ${reason}. Vuelve a pulsar y seguirá desde donde se quedó.`);
+    const wait = Math.min(600, Math.max(retryAfter, RETRY_WAITS[attempt++]));
+    onWait?.({ file: name, reason, wait, attempt });
+    await waitFor(wait, signal);
+  }
+}
+
 export async function downloadModel(id, { onProgress, signal } = {}) {
   const root = await folderAccess(true);
   if (!root) throw new Error("Necesito permiso para escribir en la carpeta de stable-diffusion.cpp.");
@@ -457,35 +530,22 @@ export async function downloadModel(id, { onProgress, signal } = {}) {
   let t0 = performance.now(), b0 = base, speed = 0;
   for (const f of list) {
     if (f.complete) continue;
-    if (signal?.aborted) throw Object.assign(new Error("Descarga en pausa"), { name: "AbortError" });
+    if (signal?.aborted) throw abortErr();
     const parts = ("models/" + f.rel).split("/");
     const dir = await dirAt(root, parts.slice(0, -1));
     const fh = await dir.getFileHandle(parts.at(-1), { create: true });
-    let start = (await fh.getFile()).size;
-    if (start > f.size) start = 0;
-    const res = await fetch(f.url, { signal, headers: start ? { Range: `bytes=${start}-` } : undefined });
-    if (res.status === 401 || res.status === 403)
-      throw new Error(`Hugging Face no deja descargar ${f.rel.split("/").pop()} sin cuenta. Descárgalo desde ${f.url} y ponlo en models/${f.rel}.`);
-    if (!res.ok) throw new Error(`Error ${res.status} al descargar ${f.rel.split("/").pop()}`);
-    if (start && res.status !== 206) start = 0;
-    const w = await fh.createWritable({ keepExistingData: start > 0 });
-    if (start) await w.seek(start);
-    let loaded = start;
-    const reader = res.body.getReader();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        await w.write(value);
-        loaded += value.byteLength;
+    const file = f.rel.split("/").pop();
+    let last = f.have || 0;
+    await downloadFile(fh, f, {
+      signal,
+      onBytes: (loaded) => {
+        last = loaded;
         const now = performance.now(), cur = base + loaded;
         if (now - t0 > 800) { speed = ((cur - b0) / (now - t0)) * 1000; t0 = now; b0 = cur; }
-        onProgress?.({ loaded: cur, total, file: f.rel.split("/").pop(), speed });
-      }
-    } finally {
-      await w.close().catch(() => {}); // guarda lo descargado aunque se corte: se reanuda luego
-    }
-    if (loaded < f.size) throw new Error(`La descarga de ${f.rel.split("/").pop()} se cortó. Pulsa «Continuar» para reanudarla.`);
+        onProgress?.({ loaded: cur, total, file, speed });
+      },
+      onWait: (w) => onProgress?.({ loaded: base + last, total, file, speed: 0, wait: w.wait, reason: w.reason }),
+    });
     base += f.size;
   }
   try { await api("/sdcpp/v1/models/refresh", { method: "POST", timeout: 15000 }); } catch {}
