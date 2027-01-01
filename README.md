@@ -11,6 +11,7 @@ Genera y edita imágenes con IA desde una sola web, sin cuentas y sin enviar tus
 | FLUX.1 Kontext [dev] · Q8 (8 bits) | En tu equipo | Editar con instrucciones conservando personajes y estilo | 18 GB (comparte 5,5 GB con FLUX.1 dev) |
 | Qwen-Image-Edit · Q4 (4 bits) | En tu equipo | Edición precisa; muy bueno con texto dentro de la imagen | 19 GB |
 | Chroma1-HD · Q8 (8 bits) | En tu equipo | Crear y repintar sin censura, con CFG real y prompt negativo | 15 GB (comparte 5,2 GB con FLUX.1 dev) |
+| Qwen-Image 2.1 sin censura · Q8 (8 bits) | En tu equipo | Crear y editar siguiendo el prompt al pie de la letra, con pincel | 16 GB |
 | Qwen-Image-Edit sin censura · Q4 (4 bits) | En tu equipo | Editar por instrucciones sin que el codificador las suavice | 19 GB (comparte 14,7 GB con Qwen-Image-Edit) |
 
 ## Por qué hay dos motores
@@ -66,6 +67,9 @@ start-server.bat --cors-origins https://drac311.github.io --offload-to-cpu --dif
 | Qwen-Image-Edit | `text_encoders/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf`, `text_encoders/Qwen2.5-VL-7B-Instruct.mmproj-f16.gguf` | [mradermacher/Qwen2.5-VL-7B-Instruct-GGUF](https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF) |
 | Qwen-Image-Edit | `vae/qwen_image_vae.safetensors` | [Comfy-Org/Qwen-Image_ComfyUI](https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI) |
 | Chroma1-HD | `diffusion_models/Chroma1-HD-Q8_0.gguf` | [silveroxides/Chroma1-HD-GGUF](https://huggingface.co/silveroxides/Chroma1-HD-GGUF) |
+| Qwen-Image 2.1 sin censura | `diffusion_models/qwen-image-2.1-omni-v0.2-Q8_0.gguf` | [chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized](https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized) |
+| Qwen-Image 2.1 sin censura | `text_encoders/Qwen3-VL-8B-Instruct-abliterated-v2.0.Q6_K.gguf` y su `mmproj-f16` | [mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF](https://huggingface.co/mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF) |
+| Qwen-Image 2.1 sin censura | `vae/qwen_image_2.1_vae_bf16.safetensors` | [Comfy-Org/Qwen-Image-2.1](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) |
 | Qwen-Image-Edit sin censura | `text_encoders/Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf` | [mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF](https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF) |
 
 Las cuantizaciones elegidas son las equivalentes en GGUF a lo que pedías. Q8_0 son 8 bits, como FP8, y es lo que mejor funciona en stable-diffusion.cpp. Q4_K_M son 4 bits, como NF4.
@@ -82,6 +86,20 @@ Dos diferencias prácticas en la web:
 - **Más pasos, menos guía.** Lo recomendado son 26 pasos y guía 3, en lugar de los 20 pasos y guía 3,5 de FLUX dev.
 
 Si notas artefactos en los bordes, puedes añadir `--model-args chroma_use_dit_mask=false` a `COMMANDLINE_ARGS` en `start-server.local.bat`. Por defecto la web no lo pone, porque la receta oficial de stable-diffusion.cpp para Chroma1-HD no lo necesita.
+
+## Qwen-Image 2.1 sin censura: el más fiel al prompt
+
+Es la afinación **Omni v0.2** de ChatR Labs sobre Qwen-Image 2.1, un modelo base bastante más reciente que Chroma. La v0.2 está hecha para que la anatomía salga más natural y para ceñirse a cada palabra del prompt, y quien lee el prompt es Qwen3-VL-8B, un modelo de lenguaje de verdad, que aquí va **abliterado** para que no suavice lo que pides. Genera y edita, con pincel incluido.
+
+Es más lento que Chroma: 35 pasos con CFG 5 es lo recomendado. Con 16 GB de VRAM cabe el Q8 del modelo y el codificador va y viene de la RAM gracias a `--offload-to-cpu`. Las imágenes salen en múltiplos de 32, que es lo que exige el modelo.
+
+Dos avisos honestos que da su propia ficha: el «sin censura» quita los filtros pero no garantiza que sepa dibujar cualquier concepto, y sus pruebas (hechas con la versión anterior) muestran una mejora clara en seguir el prompt y no tanto en anatomía respecto al modelo base. Si algo concreto no lo sabe dibujar, Chroma sigue ahí. La licencia es la Qwen Research License: uso personal y de investigación, no comercial.
+
+Técnicamente, su GGUF tiene la misma estructura que el oficial de leejet que recomienda stable-diffusion.cpp (los mismos tamaños salvo 27 KB de metadatos).
+
+## Descargar todo
+
+El botón **«Descargar todo»** de arriba abre una lista con todo lo que la web puede bajar (traductor, Klein, el motor y cada modelo) y lo que ya tienes. Marcas lo que quieras y se descarga seguido, con una sola barra, velocidad, tiempo restante y el archivo que está bajando. Los archivos que comparten varios modelos se cuentan una sola vez. Puedes cerrar la ventana y la descarga sigue (el botón de arriba enseña el porcentaje y lo que queda); con «Pausar» se para, y al volver a pulsar continúa donde se quedó.
 
 ## Las dos formas de editar
 
@@ -129,7 +147,9 @@ holaaaa ponle gafas d sol pa q no le de el sol
   → hola ponle gafas de sol para que no le de el sol
 ```
 
-**Si se pide traducir y no se puede, la web no genera a ciegas.** Antes el prompt salía en español sin avisar y el modelo hacía poco caso, que es el síntoma típico de «no hace lo que le pido». Ahora se para y se pregunta, y el resultado enseña siempre el texto exacto que recibió el modelo, marcado en naranja si fue sin traducir.
+****El traductor se queda guardado**: al volver a abrir la web se carga desde la caché del navegador sin descargarlo otra vez (comprobado recargando sin acceso a Hugging Face), y se pide al navegador que no lo borre cuando ande justo de espacio.
+
+**Si se pide traducir y no se puede, la web no genera a ciegas.**** Antes el prompt salía en español sin avisar y el modelo hacía poco caso, que es el síntoma típico de «no hace lo que le pido». Ahora se para y se pregunta, y el resultado enseña siempre el texto exacto que recibió el modelo, marcado en naranja si fue sin traducir.
 
 Si el prompt ya viene en inglés no se toca. En «Probar la traducción» puedes ver el texto normalizado y el inglés resultante sin gastar una generación, y el resultado de cada imagen enseña el prompt que se envió de verdad.
 

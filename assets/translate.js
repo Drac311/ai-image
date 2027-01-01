@@ -71,6 +71,24 @@ let loaded = false;
 
 export const isLoaded = () => loaded;
 
+/** ¿Está ya en la caché del navegador? Se mira sin descargar nada. transformers.js guarda los
+ *  archivos en Cache Storage; lo que faltaba era comprobarlo al abrir la web, no volver a bajarlo. */
+export async function isCached() {
+  if (!("caches" in self)) return false;
+  try {
+    for (const name of await caches.keys()) {
+      const urls = (await (await caches.open(name)).keys()).map((r) => r.url).filter((u) => u.includes(MODEL_ID));
+      if (urls.some((u) => /encoder_model[^/]*\.onnx/.test(u)) && urls.some((u) => /decoder_model[^/]*\.onnx/.test(u))) return true;
+    }
+  } catch {}
+  return false;
+}
+
+/** Pide al navegador que no borre lo descargado cuando ande justo de espacio. */
+export async function keep() {
+  try { return await navigator.storage?.persist?.(); } catch { return false; }
+}
+
 /** Carga (y descarga la primera vez) el modelo. onProgress recibe 0..1. */
 export function load(onProgress) {
   pipePromise ??= (async () => {
@@ -88,7 +106,7 @@ export function load(onProgress) {
         if (b) onProgress(Math.min(1, a / b));
       },
     });
-  })().then((p) => { loaded = true; return p; })
+  })().then((p) => { loaded = true; keep(); return p; })
      .catch((e) => { pipePromise = null; throw e; });
   return pipePromise;
 }

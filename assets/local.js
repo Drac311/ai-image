@@ -6,6 +6,7 @@
 //   FLUX.1 Kontext [dev]  GGUF Q8_0 (8 bits)
 //   Qwen-Image-Edit       GGUF Q4_K_M (4 bits, el equivalente a NF4)
 //   Chroma1-HD            GGUF Q8_0 (8 bits), sin censura y con CFG real + prompt negativo
+//   Qwen-Image 2.1 Omni   GGUF Q8_0 (8 bits), sin censura, sigue el prompt al pie de la letra y edita
 
 const HF = (repo, path) => `https://huggingface.co/${repo}/resolve/main/${path}`;
 
@@ -25,9 +26,23 @@ const FILES = {
   // Codificador de Qwen-Image-Edit sin censura. La abliteración solo toca la parte de texto,
   // así que el mmproj (la parte que mira la imagen) es el mismo y no hace falta bajarlo otra vez.
   "qwen-vl-ablit-q4": { rel: "text_encoders/Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf", size: 4683073952, url: HF("mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF", "Qwen2.5-VL-7B-Instruct-abliterated.Q4_K_M.gguf") },
+  // Qwen-Image 2.1 sin censura: la afinación Omni v0.2 de ChatR Labs, pensada para anatomía y para
+  // ceñirse a cada palabra del prompt. Su GGUF tiene la misma estructura que el oficial de leejet
+  // (mismos tamaños salvo 27 KB de metadatos), que es el que recomienda stable-diffusion.cpp.
+  "qwen21-omni-q8": { rel: "diffusion_models/qwen-image-2.1-omni-v0.2-Q8_0.gguf", size: 7687183136, url: HF("chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", "omni_v0.2/qwen-image-2.1-omni-v0.2-Q8_0.gguf") },
+  // El prompt lo lee Qwen3-VL-8B, que es un LLM y puede suavizar lo que pides: va abliterado.
+  // Q6_K es prácticamente igual que Q8 en un LLM y deja más memoria libre para la imagen.
+  "qwen3vl-ablit-q6": { rel: "text_encoders/Qwen3-VL-8B-Instruct-abliterated-v2.0.Q6_K.gguf", size: 6725901408, url: HF("mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF", "Qwen3-VL-8B-Instruct-abliterated-v2.0.Q6_K.gguf") },
+  "qwen3vl-mmproj": { rel: "text_encoders/Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-f16.gguf", size: 1159030368, url: HF("mradermacher/Qwen3-VL-8B-Instruct-abliterated-v2.0-GGUF", "Qwen3-VL-8B-Instruct-abliterated-v2.0.mmproj-f16.gguf") },
+  "qwen21-vae": { rel: "vae/qwen_image_2.1_vae_bf16.safetensors", size: 675509688, url: HF("Comfy-Org/Qwen-Image-2.1", "vae/qwen_image_2.1_vae_bf16.safetensors") },
 };
 
 const RE_ABLIT = /abliterated|ablit|uncensored/i;
+// Qwen-Image 2.1 y el Qwen-Image-Edit antiguo conviven: cada uno tiene su propio mmproj y su VAE,
+// y los detectores tienen que distinguirlos o uno se quedaría con las piezas del otro.
+const RE_Q25 = /qwen.?2\.?5/i;
+const RE_Q3VL = /qwen.?3.?vl/i;
+const RE_Q21 = /qwen.?image.?2\.?1|qwen.?image.?21/i;
 
 // Por cada modelo: receta de sd-server, y por cada pieza el archivo que descargamos y cómo
 // reconocer uno equivalente que ya tengas (otra cuantización, de ComfyUI, etc.).
@@ -57,8 +72,8 @@ export const MODELS = {
     slots: {
       diffusion_model: { file: "qwen-edit-q4", cat: "diffusion_models", match: (n) => /qwen.?image.?edit/i.test(n) },
       llm: { file: "qwen-vl-q4", cat: "text_encoders", match: (n) => /qwen.?2\.?5.?vl/i.test(n) && !/mmproj/i.test(n) && !RE_ABLIT.test(n) },
-      llm_vision: { file: "qwen-vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && /qwen/i.test(n) },
-      vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) },
+      llm_vision: { file: "qwen-vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && RE_Q25.test(n) },
+      vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) && !RE_Q21.test(n) },
     },
     defaults: { steps: 20, guidance: 4 },
     cfgKey: "txt_cfg",
@@ -70,8 +85,8 @@ export const MODELS = {
     slots: {
       diffusion_model: { file: "qwen-edit-q4", cat: "diffusion_models", match: (n) => /qwen.?image.?edit/i.test(n) },
       llm: { file: "qwen-vl-ablit-q4", cat: "text_encoders", match: (n) => /qwen.?2\.?5.?vl/i.test(n) && !/mmproj/i.test(n) && RE_ABLIT.test(n) },
-      llm_vision: { file: "qwen-vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && /qwen/i.test(n) },
-      vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) },
+      llm_vision: { file: "qwen-vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && RE_Q25.test(n) },
+      vae: { file: "qwen-vae", cat: "vae", match: (n) => /qwen.*vae/i.test(n) && !RE_Q21.test(n) },
     },
     defaults: { steps: 20, guidance: 4 },
     cfgKey: "txt_cfg",
@@ -89,6 +104,21 @@ export const MODELS = {
     // Chroma no entiende instrucciones ("ponle gafas"): repinta la imagen entera guiándose por el
     // prompt, y la fuerza decide cuánto se aleja del original. Eso es img2img, no edición por orden.
     editMode: "img2img",
+  },
+  "qwen21-omni": {
+    recipe: "qwen-image-21",
+    slots: {
+      diffusion_model: { file: "qwen21-omni-q8", cat: "diffusion_models", match: (n) => RE_Q21.test(n) && !/edit/i.test(n) },
+      llm: { file: "qwen3vl-ablit-q6", cat: "text_encoders", match: (n) => RE_Q3VL.test(n) && !/mmproj/i.test(n) },
+      llm_vision: { file: "qwen3vl-mmproj", cat: "text_encoders", match: (n) => /mmproj/i.test(n) && RE_Q3VL.test(n) },
+      vae: { file: "qwen21-vae", cat: "vae", match: (n) => RE_Q21.test(n) && /vae/i.test(n) },
+    },
+    defaults: { steps: 35, guidance: 5 },
+    cfgKey: "txt_cfg",
+    // La imagen de salida tiene que ser múltiplo de 32 (el VAE comprime 16 y el codificador alinea a 32).
+    align: 32,
+    // Si hay un codificador abliterado se prefiere, pero el oficial también sirve.
+    prefer: { llm: RE_ABLIT },
   },
 };
 
@@ -361,7 +391,8 @@ function pickFromServer(id, serverFiles) {
   for (const [slot, s] of Object.entries(MODELS[id].slots)) {
     const ours = serverFiles.find((f) => f.id === FILES[s.file].rel || f.id.endsWith("/" + FILES[s.file].rel));
     const alike = serverFiles.filter((f) => f.category === s.cat && s.match(f.name || f.id));
-    const f = ours || alike[0];
+    const pref = MODELS[id].prefer?.[slot];
+    const f = ours || (pref && alike.find((x) => pref.test(x.name || x.id))) || alike[0];
     if (f) sel[slot] = f.id;
   }
   return sel;
@@ -393,6 +424,27 @@ export async function modelState(id, detected) {
 // ---------------------------------------------------------------------------------------------
 // Descarga a la carpeta (reanudable)
 // ---------------------------------------------------------------------------------------------
+
+/** Lo que falta por bajar para varios modelos, en orden. Los archivos compartidos (el T5, los VAE,
+ *  el mmproj…) se cuentan solo en el primer modelo que los necesita, así que las cifras suman bien. */
+export async function plan(ids) {
+  const root = await folderAccess(false);
+  const seen = new Set();
+  const items = [];
+  for (const id of ids) {
+    const files = root ? await folderFiles(root, id)
+      : Object.fromEntries(Object.entries(MODELS[id].slots).map(([k, s]) => [k, { ...FILES[s.file], have: 0, complete: false }]));
+    let size = 0, missing = 0;
+    for (const f of Object.values(files)) {
+      if (seen.has(f.rel)) continue;
+      seen.add(f.rel);
+      size += f.size;
+      missing += f.size - f.have;
+    }
+    items.push({ id, size, missing });
+  }
+  return items;
+}
 
 export async function downloadModel(id, { onProgress, signal } = {}) {
   const root = await folderAccess(true);

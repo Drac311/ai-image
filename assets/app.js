@@ -62,6 +62,10 @@ const MODELS = [
   { id: "chroma", inpaint: true, name: "Chroma1-HD", short: "Chroma", engine: "local", quant: "Q8 · 8 bits", modes: ["generate", "edit"],
     desc: "Sin censura: reaprende la anatomía y los estilos que FLUX dev no llegó a entrenar.", steps: [10, 50, 26], guidance: [1, 9, 4],
     negative: true, editMode: "img2img", strength: [0.2, 0.95, 0.6], guidanceHint: "Súbela a 5 o 6 si no te hace caso; bájala si salen colores quemados." },
+  { id: "qwen21-omni", inpaint: true, name: "Qwen-Image 2.1 sin censura", short: "Qwen 2.1", engine: "local", quant: "Q8 · 8 bits", modes: ["generate", "edit"],
+    desc: "El más fiel al prompt: sigue cada detalle, sabe anatomía y también edita. Más lento que Chroma.",
+    steps: [12, 60, 35], guidance: [1, 10, 5], negative: true,
+    guidanceHint: "5 es lo recomendado. Súbela a 6 o 7 si ignora algún detalle; bájala si la imagen sale dura." },
   { id: "qwen-edit-ablit", inpaint: true, name: "Qwen-Image-Edit sin censura", short: "Qwen sin censura", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
     desc: "El mismo Qwen Edit, con el codificador abliterado: no reinterpreta ni suaviza lo que le pides.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
 ];
@@ -127,6 +131,14 @@ async function init() {
   $("translate").checked = store.get("translate", true);
   $("trBox").hidden = !$("translate").checked;
   renderTr();
+  // Si ya se descargó en otra visita, se carga desde la caché sin pedir nada y sin volver a bajarlo.
+  TR.isCached().then((cached) => {
+    if (!cached) return;
+    trCached = true;
+    renderTr();
+    TR.load().then(() => { trCached = false; renderTr(null); })
+      .catch((e) => { trCached = false; renderTr(String(e?.message || e)); });
+  });
   loadHistory();
 
   state.support = await E.checkSupport();
@@ -911,10 +923,10 @@ function maskDataUrl() {
 }
 
 /** Tamaño de salida para editar con un modelo grande: el de la imagen, a ~1 megapíxel. */
-function editSize(w, h) {
+function editSize(w, h, align = 16) {
   const s = Math.sqrt((1024 * 1024) / (w * h));
-  const r16 = (x) => Math.max(256, Math.min(2048, Math.round((x * s) / 16) * 16));
-  return [r16(w), r16(h)];
+  const r = (x) => Math.max(256, Math.min(2048, Math.round((x * s) / align) * align));
+  return [r(w), r(h)];
 }
 
 // ---------------------------------------------------------------- vistas
@@ -985,7 +997,10 @@ async function run() {
   const seed = seedTxt === "" ? Math.floor(Math.random() * 2 ** 31) : Math.max(0, parseInt(seedTxt, 10) || 0);
   const reference = edit ? state.input.blob : null;
   let [width, height] = $("size").value.split("x").map(Number);
-  if (edit && m.engine === "local") [width, height] = editSize(state.input.w, state.input.h);
+  if (edit && m.engine === "local") [width, height] = editSize(state.input.w, state.input.h, L.MODELS[m.id]?.align || 16);
+  // Algunos modelos exigen múltiplos de 32 también al generar
+  const al = L.MODELS[m.id]?.align;
+  if (al && m.engine === "local") { width = Math.round(width / al) * al; height = Math.round(height / al) * al; }
   const guidance = m.guidance ? Number($("guidance").value) : undefined;
   const strength = edit && m.strength ? Number($("strength").value) : undefined;
 
@@ -1047,6 +1062,7 @@ const within = (ms, p) => Promise.race([p, new Promise((_, rej) => setTimeout(()
 
 let trBusy = false;
 let trError = null;
+let trCached = false;
 
 function renderTr(err) {
   if (err !== undefined) trError = err;
@@ -1056,6 +1072,9 @@ function renderTr(err) {
   if (TR.isLoaded()) {
     dot.classList.add("ok");
     st.textContent = "Traductor listo · ya funciona sin conexión";
+  } else if (trCached) {
+    dot.classList.add("busy");
+    st.textContent = "Traductor ya descargado · cargándolo…";
   } else if (trBusy) {
     dot.classList.add("busy");
     st.textContent = "Descargando el traductor…";
@@ -1323,6 +1342,200 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
 }
 
+
+/* ---------- Descargar todo ---------- */
+
+// Todo seguido, con una sola barra. El avance se suma en bytes de verdad (no en porcentajes por
+// pieza), que es lo que permite dar una velocidad y un tiempo restante que no mientan.
+const TR_BYTES = 80e6;
+const dl = { running: false, ctrl: null, items: [], total: 0, done: 0, samples: [], now: "", err: "" };
+
+function fmtEta(s) {
+  if (!isFinite(s) || s < 0) return "calculando…";
+  s = Math.round(s);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60), h = Math.floor(m / 60);
+  if (h) return `${h} h ${String(m % 60).padStart(2, "0")} min`;
+  return `${m} min ${String(s % 60).padStart(2, "0")} s`;
+}
+
+/** Qué hay que bajar y cuánto falta de cada cosa. */
+async function buildAllItems() {
+  await pollLocal(true);
+  const items = [];
+  const trHave = TR.isLoaded() || (await TR.isCached());
+  items.push({ key: "tr", name: "Traductor español → inglés", where: "navegador", size: TR_BYTES, missing: trHave ? 0 : TR_BYTES });
+  const km = state.model || {};
+  const kTotal = km.total || E.TOTAL_BYTES || 0;
+  items.push({ key: "klein", name: "FLUX.2 Klein 4B", where: "navegador", size: kTotal,
+    missing: km.status === "ready" ? 0 : Math.max(0, kTotal - (km.bytes || 0)) });
+  const anyLocal = Object.values(state.local || {}).find((x) => x) || {};
+  const serverUp = state.detected?.state === "ok";
+  if (L.canInstallProgram()) {
+    const have = serverUp || anyLocal.program === true;
+    items.push({ key: "program", name: "Motor stable-diffusion.cpp", where: "tu equipo", size: L.programSize(), missing: have ? 0 : L.programSize() });
+  }
+  const localIds = MODELS.filter((m) => m.engine === "local").map((m) => m.id);
+  for (const it of await L.plan(localIds)) {
+    const m = modelById(it.id);
+    const ready = state.local[it.id]?.serverReady || state.local[it.id]?.folderReady;
+    items.push({ key: it.id, name: m.name, where: "tu equipo", size: it.size, missing: ready ? 0 : it.missing });
+  }
+  for (const it of items) {
+    it.pick = it.missing > 0;
+    it.state = it.missing > 0 ? "todo" : "have";
+  }
+  return items;
+}
+
+function renderAll() {
+  const list = $("allList");
+  list.replaceChildren(...dl.items.map((it) => {
+    const li = document.createElement("li");
+    li.className = "all-item " + ({ have: "have", ok: "ok", run: "run", bad: "bad" }[it.state] || "");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = it.pick;
+    cb.disabled = dl.running || it.state === "have";
+    cb.addEventListener("change", () => { it.pick = cb.checked; renderAll(); });
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.append(it.name, Object.assign(document.createElement("span"), { className: "where", textContent: it.where }));
+    const sz = Object.assign(document.createElement("span"), { className: "sz",
+      textContent: it.missing > 0 && it.missing < it.size ? `${E.fmtBytes(it.missing)} de ${E.fmtBytes(it.size)}` : E.fmtBytes(it.size) });
+    const st = Object.assign(document.createElement("span"), { className: "st", textContent: ({
+      have: "Ya lo tienes", todo: it.pick ? (it.missing < it.size ? "Pendiente · continúa donde se quedó" : "Pendiente") : "No se descargará",
+      run: "Descargando…", ok: "Descargado", bad: "Error: " + (it.err || ""), wait: "En cola",
+    })[it.state] || "" });
+    li.append(cb, nm, sz, st);
+    return li;
+  }));
+  const todo = dl.items.filter((it) => it.pick && it.state !== "have" && it.state !== "ok");
+  const sum = todo.reduce((a, it) => a + it.missing, 0);
+  $("allSum").innerHTML = dl.running ? "" : sum
+    ? `Se van a descargar <b>${todo.length}</b> ${todo.length === 1 ? "cosa" : "cosas"}: <b>${E.fmtBytes(sum)}</b> en total.`
+    : "Ya tienes todo lo marcado.";
+  $("allGo").disabled = dl.running || !sum;
+  $("allGo").textContent = dl.items.some((it) => it.missing > 0 && it.missing < it.size) ? "Continuar descarga" : "Descargar todo";
+  $("allPause").hidden = !dl.running;
+  $("allErr").hidden = !dl.err;
+  $("allErr").textContent = dl.err;
+  renderAllProgress();
+}
+
+function renderAllProgress() {
+  const on = dl.running || dl.done > 0;
+  $("allProg").hidden = !on;
+  const frac = dl.total ? Math.min(1, dl.done / dl.total) : 0;
+  const t = performance.now() / 1000;
+  const old = dl.samples.find((x) => t - x[0] <= 10) || dl.samples[0];
+  const speed = old && t - old[0] > 0.5 ? (dl.done - old[1]) / (t - old[0]) : 0;
+  $("allBar").style.width = (frac * 100).toFixed(1) + "%";
+  $("allDone").textContent = `${E.fmtBytes(dl.done)} de ${E.fmtBytes(dl.total)} · ${Math.floor(frac * 100)} %`;
+  $("allSpeed").textContent = dl.running ? (speed > 0 ? `${E.fmtBytes(speed)}/s` : "") : "";
+  $("allEta").textContent = dl.running ? "quedan " + fmtEta(speed > 0 ? (dl.total - dl.done) / speed : NaN) : (frac >= 1 ? "terminado" : "en pausa");
+  $("allNow").textContent = dl.running ? dl.now : "";
+  // El botón de arriba enseña cómo va aunque la ventana esté cerrada
+  const bar = $("allOpenBar");
+  bar.hidden = !dl.running;
+  bar.firstElementChild.style.width = (frac * 100).toFixed(1) + "%";
+  $("allOpenText").textContent = dl.running
+    ? `Descargando ${Math.floor(frac * 100)} %${speed > 0 ? " · " + fmtEta((dl.total - dl.done) / speed) : ""}`
+    : "Descargar todo";
+}
+
+function bumpAll(delta) {
+  if (!(delta > 0)) return;
+  dl.done += delta;
+  const t = performance.now() / 1000;
+  dl.samples.push([t, dl.done]);
+  while (dl.samples.length > 2 && t - dl.samples[0][0] > 12) dl.samples.shift();
+  renderAllProgress();
+}
+
+async function openAll() {
+  $("allDlg").showModal();
+  if (!dl.running) {
+    dl.err = "";
+    $("allList").replaceChildren(Object.assign(document.createElement("li"), { className: "hint-left", textContent: "Comprobando qué tienes ya…" }));
+    dl.items = await buildAllItems();
+  }
+  renderAll();
+}
+
+async function runAll() {
+  if (dl.running || state.downloading) return;
+  const todo = dl.items.filter((it) => it.pick && it.missing > 0 && it.state !== "ok");
+  if (!todo.length) return;
+  // La carpeta se pide lo primero, mientras el clic todavía cuenta como gesto del usuario.
+  if (todo.some((it) => it.where === "tu equipo")) {
+    if (!L.canUseFolders()) { dl.err = "Tu navegador no deja conectar carpetas: usa Chrome o Edge para descargar los modelos de tu equipo."; renderAll(); return; }
+    const saved = await L.savedFolder();
+    if (!saved) { if (!(await chooseFolder())) return; }
+    else if (!(await L.folderAccess(true))) { dl.err = "Necesito permiso para escribir en la carpeta."; renderAll(); return; }
+    dl.items = await buildAllItems();
+    for (const it of dl.items) if (!todo.some((x) => x.key === it.key)) it.pick = false;
+  }
+  const run = dl.items.filter((it) => it.pick && it.missing > 0);
+  const ctrl = new AbortController();
+  Object.assign(dl, { running: true, ctrl, err: "", done: 0, samples: [], total: run.reduce((a, it) => a + it.missing, 0) });
+  for (const it of run) { it.state = "wait"; it._missing0 = it.missing; }
+  state.downloading = { ctrl, id: "all", kind: "all" };
+  renderModels(); renderLocal(); renderModel();
+  addEventListener("beforeunload", warnUnload);
+  try {
+    for (const it of run) {
+      if (ctrl.signal.aborted) break;
+      it.state = "run";
+      dl.now = it.name;
+      renderAll();
+      let last = null;
+      const track = (loaded, file) => {
+        if (last === null) last = loaded;
+        bumpAll(loaded - last);
+        last = loaded;
+        if (file) dl.now = `${it.name} · ${file}`;
+      };
+      try {
+        if (it.key === "tr") await TR.load((f) => track(f * TR_BYTES));
+        else if (it.key === "klein") await E.downloadModel({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file) });
+        else if (it.key === "program") await L.installProgram({ signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file) });
+        else await L.downloadModel(it.key, { signal: ctrl.signal, onProgress: (p) => track(p.loaded, p.file) });
+        it.state = "ok";
+        it.missing = 0;
+        if (it.key === "tr") { trCached = false; renderTr(null); }
+        if (it.key === "klein") await refreshModel();
+      } catch (err) {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) { it.state = "todo"; break; }
+        it.state = "bad";
+        it.err = err?.message || String(err);
+      }
+      // Se cuadra el total con lo que de verdad quedaba de esta pieza
+      const doneSoFar = run.filter((x) => x.state === "ok").reduce((a, x) => a + x._missing0, 0);
+      if (doneSoFar > dl.done) bumpAll(doneSoFar - dl.done);
+      renderAll();
+    }
+  } finally {
+    const paused = ctrl.signal.aborted;
+    dl.running = false;
+    state.downloading = null;
+    removeEventListener("beforeunload", warnUnload);
+    const bad = run.filter((it) => it.state === "bad");
+    dl.err = bad.length ? `No se pudo descargar: ${bad.map((it) => it.name).join(", ")}. Vuelve a pulsar para reintentarlo; lo demás ya está guardado.` : "";
+    await refreshModel();
+    await pollLocal(true);
+    renderTr(TR.isLoaded() ? null : undefined);
+    dl.items = await buildAllItems();
+    renderAll();
+    renderModels(); renderLocal(); renderModel();
+    if (paused) toast("Descarga en pausa. Pulsa «Continuar descarga» cuando quieras.");
+    else if (!bad.length) toast(run.some((it) => it.where === "tu equipo")
+      ? `Todo descargado. Arranca el motor con «${L.launcherName()}» en la carpeta.` : "Todo descargado.");
+  }
+}
+
+function warnUnload(e) { e.preventDefault(); e.returnValue = ""; }
+
 function confirmDialog(title, text, yes) {
   const d = $("confirm");
   $("confirmTitle").textContent = title;
@@ -1429,6 +1642,10 @@ function bind() {
   // El encaje depende del tamaño real de la imagen en pantalla, que solo se sabe cuando termina de cargar.
   $("inputImg").addEventListener("load", () => { if (!$("maskCanvas").hidden) requestAnimationFrame(resetView); });
   $("brushBig").addEventListener("click", openBig);
+  $("allOpen").addEventListener("click", openAll);
+  $("allClose").addEventListener("click", () => $("allDlg").close());
+  $("allGo").addEventListener("click", runAll);
+  $("allPause").addEventListener("click", () => dl.ctrl?.abort());
   $("cropExpand").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); openBig(); });
   mc.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); if (!$("bigDlg").open) openBig(); });
   $("bigClose").addEventListener("click", closeBig);
