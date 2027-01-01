@@ -422,6 +422,10 @@ function renderLocal(progress) {
   } else if (ls?.serverReady) {
     fdot.className = "dot ok";
     files.textContent = "Modelo listo";
+  } else if (ls?.folderMissing) {
+    fdot.className = "dot bad";
+    files.textContent = `No encuentro la carpeta «${ls.folderMissing}»: ¿se movió o se borró?`;
+    btn.hidden = false; btn.textContent = "Elegir la carpeta otra vez";
   } else if (ls?.hasFolder && ls.folderGranted && ls.program === false && d.state !== "ok" && L.canInstallProgram()) {
     fdot.className = "dot bad";
     files.textContent = `Falta instalar stable-diffusion.cpp en «${state.folderName}»`;
@@ -475,7 +479,11 @@ async function setupAll() {
   if (!L.canUseFolders()) { openLocalDialog(); return; }
   let ls = state.local[cur().id];
   if (!ls?.hasFolder) { if (!(await chooseFolder())) return; }
-  else if (!ls.folderGranted && !(await L.folderAccess(true))) { showError("Necesito permiso para usar la carpeta."); return; }
+  else if (!ls.folderGranted && !(await L.folderAccess(true))) {
+    if (!L.missingFolder()) { showError("Necesito permiso para usar la carpeta."); return; }
+    toast(L.folderGoneMsg(L.missingFolder()));
+    if (!(await chooseFolder())) return;
+  }
   await continueSetup();
 }
 
@@ -550,7 +558,8 @@ function openLocalDialog() {
 async function renderLocalDialog() {
   const d = state.detected;
   const h = await L.savedFolder();
-  $("folderState").textContent = h ? `Conectada: «${h.name}»` : L.canUseFolders() ? "Sin conectar" : "Tu navegador no permite conectar carpetas (usa Chrome o Edge)";
+  await L.folderAccess(false);
+  $("folderState").textContent = h && L.missingFolder() ? `«${h.name}» ya no existe o se ha movido: elígela otra vez` : h ? `Conectada: «${h.name}»` : L.canUseFolders() ? "Sin conectar" : "Tu navegador no permite conectar carpetas (usa Chrome o Edge)";
   $("forgetFolder").hidden = !h;
   const box = $("lcStatusBox");
   if (d.state === "ok") {
@@ -1482,7 +1491,14 @@ async function runAll() {
     if (!L.canUseFolders()) { dl.err = "Tu navegador no deja conectar carpetas: usa Chrome o Edge para descargar los modelos de tu equipo."; renderAll(); return; }
     const saved = await L.savedFolder();
     if (!saved) { if (!(await chooseFolder())) return; }
-    else if (!(await L.folderAccess(true))) { dl.err = "Necesito permiso para escribir en la carpeta."; renderAll(); return; }
+    else if (!(await L.folderAccess(true))) {
+      // Si la carpeta ha desaparecido se pide otra en el acto, aún dentro del clic; antes se
+      // intentaba igual y cada modelo fallaba con un NotFoundError en inglés.
+      if (!L.missingFolder()) { dl.err = "Necesito permiso para escribir en la carpeta."; renderAll(); return; }
+      toast(L.folderGoneMsg(L.missingFolder()));
+      if (!(await chooseFolder())) { dl.err = L.folderGoneMsg(L.missingFolder() || saved.name); renderAll(); return; }
+    }
+    dl.errors = {};
     dl.items = await buildAllItems();
     for (const it of dl.items) if (!todo.some((x) => x.key === it.key)) it.pick = false;
   }

@@ -215,13 +215,32 @@ export async function savedFolder() {
   try { return (await kv("readonly", (s) => s.get("sdcpp"))) || null; } catch { return null; }
 }
 
+/** ¿Sigue existiendo la carpeta? Si se mueve, se renombra o se borra, el navegador conserva el
+ *  permiso pero cualquier operación da NotFoundError («A requested file or directory could not be
+ *  found…»). Antes no se comprobaba y todas las descargas fallaban con ese mensaje en inglés. */
+async function folderAlive(h) {
+  try { for await (const _ of h.keys()) break; return true; }
+  catch (e) { return e?.name !== "NotFoundError"; }
+}
+
+let missingName = null;
+/** Nombre de la carpeta guardada si ha desaparecido, o null. */
+export const missingFolder = () => missingName;
+
+export const folderGoneMsg = (name) =>
+  `No encuentro la carpeta «${name}»: parece que se ha movido, renombrado o borrado. Elígela otra vez ` +
+  `(la que tiene «Iniciar AI Image.bat»), o una carpeta nueva y la web vuelve a instalarlo todo ahí.`;
+
 /** Permiso de lectura y escritura sobre la carpeta guardada. `ask` pide permiso (necesita un clic). */
 export async function folderAccess(ask = false) {
   const h = await savedFolder();
-  if (!h) return null;
+  if (!h) { missingName = null; return null; }
   let p = await h.queryPermission?.({ mode: "readwrite" }) ?? "granted";
   if (p !== "granted" && ask) p = await h.requestPermission({ mode: "readwrite" });
-  return p === "granted" ? h : null;
+  if (p !== "granted") return null;
+  if (!(await folderAlive(h))) { missingName = h.name; return null; }
+  missingName = null;
+  return h;
 }
 
 const PROGRAM_ZIP = "sd-cpp.zip";
@@ -246,7 +265,7 @@ export async function installProgram({ onProgress, signal } = {}) {
   const prog = PROGRAM[platform()];
   if (!prog) throw new Error("La instalación automática solo está disponible en Windows y Linux.");
   const root = await folderAccess(true);
-  if (!root) throw new Error("Necesito permiso para escribir en la carpeta.");
+  if (!root) throw new Error(missingName ? folderGoneMsg(missingName) : "Necesito permiso para escribir en la carpeta.");
   const res = await fetch(new URL(prog.zip, APP_URL), { signal });
   if (!res.ok) throw new Error(`No se pudo descargar stable-diffusion.cpp (HTTP ${res.status}).`);
   const total = Number(res.headers.get("content-length")) || prog.size;
@@ -417,7 +436,7 @@ export async function modelState(id, detected) {
     program: root ? await hasProgram(root) : null,
     total, have, folder, server, serverReady, folderReady,
     missing: serverReady || folderReady ? 0 : total - have,
-    hasFolder: !!(await savedFolder()), folderGranted: !!root,
+    hasFolder: !!(await savedFolder()), folderGranted: !!root, folderMissing: missingName,
   };
 }
 
@@ -507,6 +526,7 @@ export async function downloadFile(fh, f, { signal, onBytes, onWait } = {}) {
       if (e.fatal) throw e;
       if (e.name === "AbortError" || signal?.aborted) throw abortErr();
       if (e.name === "QuotaExceededError") throw fatal(`No queda espacio en el disco para ${name}.`);
+      if (e.name === "NotFoundError") throw fatal(`La carpeta donde se estaba guardando ${name} ha desaparecido (¿se movió o se borró?). Elígela otra vez y la descarga sigue.`);
       if (e.name === "NotAllowedError" || e.name === "SecurityError") throw fatal(`El navegador ya no deja escribir en la carpeta (${e.message}). Vuelve a darle permiso.`);
       reason = `se perdió la conexión (${e.message || e})`;
     }
@@ -521,7 +541,7 @@ export async function downloadFile(fh, f, { signal, onBytes, onWait } = {}) {
 
 export async function downloadModel(id, { onProgress, signal } = {}) {
   const root = await folderAccess(true);
-  if (!root) throw new Error("Necesito permiso para escribir en la carpeta de stable-diffusion.cpp.");
+  if (!root) throw fatal(missingName ? folderGoneMsg(missingName) : "Necesito permiso para escribir en la carpeta de stable-diffusion.cpp.");
   await prepareFolder(root);
   const files = await folderFiles(root, id);
   const list = [...new Map(Object.values(files).map((f) => [f.rel, f])).values()];
