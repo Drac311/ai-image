@@ -362,8 +362,13 @@ div.conn { cursor: default; }
 .crop.painting.moving #maskCanvas { cursor: grab; }
 .crop.painting.moving.grabbing #maskCanvas { cursor: grabbing; }
 /* Aviso cuando el modelo elegido no puede pintar: nunca se deja al usuario sin explicación. */
+.paint-tools { display: flex; flex-direction: column; gap: 8px; }
+.crop.viewonly #maskCanvas { cursor: grab; }
+.crop.viewonly.grabbing #maskCanvas { cursor: grabbing; }
+.big-tools .paint-tools { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
+.big-tools .nopaint { flex-basis: 100%; margin-top: 0; flex-direction: row; flex-wrap: wrap; align-items: center; }
 .nopaint {
-  margin-top: 10px; padding: 11px 13px; border-radius: var(--r-sm);
+  margin-top: 0; padding: 11px 13px; border-radius: var(--r-sm);
   border: 1px solid rgba(245, 165, 36, 0.45); background: #231b0c; color: #ffe2ad;
   display: flex; flex-direction: column; gap: 9px; font-size: 12.5px; line-height: 1.45;
 }

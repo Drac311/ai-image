@@ -9,7 +9,7 @@
   <script>window.coi = { coepCredentialless: () => true };</script>
   <script src="coi-serviceworker.min.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffb224'/><path d='M8 22l5-7 4 5 3-3 4 5z' fill='%23141414'/><circle cx='21' cy='11' r='2.5' fill='%23141414'/></svg>">
-  <link rel="stylesheet" href="assets/styles.css?v=15">
+  <link rel="stylesheet" href="assets/styles.css?v=16">
 </head>
 <body>
   <header class="topbar">
@@ -99,27 +99,9 @@
             </div>
           </div>
         </label>
-        <div class="nopaint" id="noPaint" hidden>
-          <p id="noPaintWhy"></p>
-          <p class="nopaint-ask">Para pintar la zona exacta que quieres cambiar, cambia a uno de estos:</p>
-          <div class="brush-tools" id="noPaintPicks"></div>
-        </div>
         <div class="brush" id="brushBar" hidden>
-          <button type="button" class="primary wide" id="brushBig">Ampliar para pintar</button>
-          <div class="brush-row">
-            <div class="brush-tools" role="group" aria-label="Herramienta">
-              <button type="button" class="tool is-on" id="brushPaint" aria-pressed="true">Pincel</button>
-              <button type="button" class="tool" id="brushErase" aria-pressed="false">Borrador</button>
-              <button type="button" class="tool" id="brushMove" aria-pressed="false" title="Arrastra para mover la imagen">Mover</button>
-            </div>
-            <button type="button" class="link" id="brushClear">Limpiar</button>
-          </div>
-          <div class="brush-row">
-            <label class="label" for="brushSize">Grosor</label>
-            <input id="brushSize" type="range" min="1" max="140" step="1" value="30">
-            <output id="brushSizeOut" class="num"></output>
-          </div>
-          <div class="brush-row">
+          <button type="button" class="primary wide" id="brushBig">Ampliar la imagen</button>
+          <div class="brush-row zoom-row">
             <span class="label">Zoom</span>
             <div class="brush-tools">
               <button type="button" class="tool" id="zoomOut" aria-label="Alejar">−</button>
@@ -128,7 +110,27 @@
               <button type="button" class="tool" id="zoomReset">Ajustar</button>
             </div>
           </div>
-          <p class="hint-left" id="brushHint">Pinta encima la zona que quieres cambiar; lo que dejes sin pintar se queda igual. Rueda del ratón para el zoom, «Mover» (o Shift) para arrastrar. En la vista ampliada: <b>B</b> pincel, <b>E</b> borrador, <b>M</b> mover, <b>[</b> y <b>]</b> grosor, <b>0</b> encuadre.</p>
+          <div class="paint-tools" id="paintTools">
+            <div class="brush-row">
+              <div class="brush-tools" role="group" aria-label="Herramienta">
+                <button type="button" class="tool is-on" id="brushPaint" aria-pressed="true">Pincel</button>
+                <button type="button" class="tool" id="brushErase" aria-pressed="false">Borrador</button>
+                <button type="button" class="tool" id="brushMove" aria-pressed="false" title="Arrastra para mover la imagen">Mover</button>
+              </div>
+              <button type="button" class="link" id="brushClear">Limpiar</button>
+            </div>
+            <div class="brush-row">
+              <label class="label" for="brushSize">Grosor</label>
+              <input id="brushSize" type="range" min="1" max="140" step="1" value="30">
+              <output id="brushSizeOut" class="num"></output>
+            </div>
+          </div>
+          <div class="nopaint" id="noPaint" hidden>
+            <p id="noPaintWhy"></p>
+            <p class="nopaint-ask">Para pintar la zona exacta que quieres cambiar, cambia a uno de estos:</p>
+            <div class="brush-tools" id="noPaintPicks"></div>
+          </div>
+          <p class="hint-left" id="brushHint"></p>
         </div>
         <p class="hint-left" id="cropHint">Klein usa el recorte cuadrado central de la imagen.</p>
       </section>
@@ -334,7 +336,7 @@
 
   <dialog class="big" id="bigDlg">
     <div class="big-head">
-      <strong>Pinta la zona que quieres cambiar</strong>
+      <strong id="bigTitle">Pinta la zona que quieres cambiar</strong>
       <button type="button" class="tool" id="bigClose">Cerrar</button>
     </div>
     <div class="big-stage" id="bigStage"></div>
@@ -342,7 +344,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v15 · 1 ene 2027, 18:40</div>
-  <script type="module" src="assets/app.js?v=15"></script>
+  <div class="version" id="version" title="Versión publicada de la web. Si no cambia tras una actualización, recarga con Ctrl+F5.">v16 · 1 ene 2027, 18:55</div>
+  <script type="module" src="assets/app.js?v=16"></script>
 </body>
 </html>

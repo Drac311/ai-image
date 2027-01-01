@@ -587,18 +587,28 @@ function applyMode() {
   $("inputBlock").hidden = !edit;
   $("cropHint").hidden = m.engine !== "browser";
   $("strengthField").hidden = !(edit && m.strength);
-  const canPaint = edit && m.engine === "local" && !!m.inpaint && !!state.input;
-  // Si hay imagen y el modelo no sabe pintar, se dice por qué y se ofrece el cambio. Antes
-  // simplemente no aparecía nada, y con Klein puesto de serie eso parecía que el pincel no existía.
-  const noPaint = edit && !!state.input && !canPaint;
-  $("noPaint").hidden = !noPaint;
-  if (noPaint) renderNoPaint(m);
-  $("brushBar").hidden = !canPaint;
-  $("maskCanvas").hidden = !canPaint;
-  $("crop").classList.toggle("painting", canPaint);
+  // Ver (zoom, mover, ampliar) y pintar son cosas distintas: el zoom sirve con cualquier modelo,
+  // pero solo los locales con pincel aceptan una máscara. Antes iban juntos, y con Klein puesto de
+  // serie el zoom tampoco aparecía.
+  const canView = edit && !!state.input;
+  const canPaint = canView && m.engine === "local" && !!m.inpaint;
+  state.canPaint = canPaint;
+  $("brushBar").hidden = !canView;
+  $("paintTools").hidden = !canPaint;
+  $("noPaint").hidden = !(canView && !canPaint);
+  if (canView && !canPaint) renderNoPaint(m);
+  $("maskCanvas").hidden = !canView;
+  $("crop").classList.toggle("painting", canView);
+  $("crop").classList.toggle("viewonly", canView && !canPaint);
   $("brushRing").hidden = !canPaint || brush.mode === "move";
-  $("cropExpand").hidden = !canPaint;
-  if (canPaint) { clampPan(); applyView(); } else { $("cropPan").style.transform = ""; closeBig(); }
+  $("cropExpand").hidden = !canView;
+  $("brushBig").textContent = canPaint ? "Ampliar para pintar" : "Ampliar la imagen";
+  $("cropExpand").title = canPaint ? "Ampliar para pintar (doble clic en la imagen)" : "Ampliar la imagen (doble clic)";
+  $("bigTitle").textContent = canPaint ? "Pinta la zona que quieres cambiar" : "Vista ampliada";
+  $("brushHint").innerHTML = canPaint
+    ? "Pinta encima la zona que quieres cambiar; lo que dejes sin pintar se queda igual. Rueda del ratón para el zoom, «Mover» (o Shift) para arrastrar. En la vista ampliada: <b>B</b> pincel, <b>E</b> borrador, <b>M</b> mover, <b>[</b> y <b>]</b> grosor, <b>0</b> encuadre."
+    : "Rueda del ratón para el zoom y arrastra para mover la imagen. <b>0</b> vuelve al encuadre.";
+  if (canView) { if (view.zoom === view.min || !view.touched) resetView(); else { clampPan(); applyView(); } } else { $("cropPan").style.transform = ""; closeBig(); }
   $("promptLabel").textContent = repaint ? "Describe la imagen que quieres" : edit ? "¿Qué quieres cambiar?" : "Describe la imagen";
   $("prompt").placeholder = repaint
     ? "Retrato al óleo de la misma persona, luz cálida de estudio"
@@ -676,7 +686,7 @@ async function setInput(blob, name = "imagen") {
   clearInput(true);
   state.input = { blob, url, name, ...dims };
   resetMask();
-  view.zoom = 1; view.x = 0; view.y = 0;
+  view.touched = false;
   $("inputImg").src = url;
   const kb = blob.size / 1024;
   $("inputMeta").textContent = `${dims.w}×${dims.h} · ${kb < 1024 ? Math.round(kb) + " KB" : (kb / 1024).toFixed(1) + " MB"}`;
@@ -760,7 +770,7 @@ function brushPoint(e) {
 }
 
 function strokeTo(p) {
-  if (!brush.view || !brush.data) return;
+  if (!state.canPaint || !brush.view || !brush.data) return;
   const c = $("maskCanvas");
   const shown = c.getBoundingClientRect().width || c.width;
   // El grosor se mide sobre lo que se ve, para que el pincel se sienta igual en cualquier foto.
@@ -794,11 +804,12 @@ function strokeTo(p) {
 // Al pintar, el recuadro es una ventana fija y la imagen se amplía y se arrastra dentro. Como el
 // trazo se calcula contra el rectángulo real del lienzo, el zoom sale gratis: cuanto más cerca,
 // menos píxeles reales cubre el mismo pincel, y por eso se puede afinar tanto.
-const view = { zoom: 1, x: 0, y: 0, panning: false, from: null };
+const view = { zoom: 1, min: 1, x: 0, y: 0, panning: false, from: null };
 
 function applyView() {
   $("cropPan").style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
-  $("zoomOut2").textContent = Math.round(view.zoom * 100) + "%";
+  // El porcentaje se cuenta desde «imagen entera a la vista», que es lo que el usuario llama 100 %.
+  $("zoomOut2").textContent = Math.round((view.zoom / view.min) * 100) + "%";
   renderBrushSize();
 }
 
@@ -833,7 +844,7 @@ function openBig() {
   $("bigStage").append($("crop"));
   $("bigTools").append($("brushBar"));
   $("bigDlg").showModal();
-  requestAnimationFrame(() => { clampPan(); applyView(); });
+  requestAnimationFrame(resetView);
 }
 
 function closeBig() {
@@ -843,11 +854,21 @@ function closeBig() {
 function restoreBig() {
   $("dropPreview").prepend($("crop"));
   $("inputBlock").insertBefore($("brushBar"), $("cropHint"));
-  requestAnimationFrame(() => { clampPan(); applyView(); });
+  requestAnimationFrame(resetView);
+}
+
+/** Zoom con el que la imagen entera cabe en la ventana: es el punto de partida y el mínimo. */
+function fitZoom() {
+  const crop = $("crop"), pan = $("cropPan");
+  const w = pan.offsetWidth, h = pan.offsetHeight;
+  if (!w || !h) return 1;
+  return Math.min(1, crop.clientWidth / w, crop.clientHeight / h);
 }
 
 function resetView() {
-  view.zoom = 1; view.x = 0; view.y = 0;
+  view.min = fitZoom();
+  view.zoom = view.min;
+  view.x = view.y = 0;
   clampPan();
   applyView();
 }
@@ -855,12 +876,13 @@ function resetView() {
 function zoomAt(factor, clientX, clientY) {
   const crop = $("crop").getBoundingClientRect();
   const px = clientX - crop.left, py = clientY - crop.top;
-  const z = Math.min(24, Math.max(1, view.zoom * factor));
+  const z = Math.min(24 * view.min, Math.max(view.min, view.zoom * factor));
   const k = z / view.zoom;
   // El punto bajo el cursor se queda donde está
   view.x = px - (px - view.x) * k;
   view.y = py - (py - view.y) * k;
   view.zoom = z;
+  view.touched = true;
   clampPan();
   applyView();
 }
@@ -1343,7 +1365,8 @@ function bind() {
   // El preview vive dentro de un <label>, así que cada gesto del pincel tiene que frenarse aquí
   // o el navegador abriría el diálogo de archivos en mitad del trazo.
   const mc = $("maskCanvas");
-  const moving = (e) => brush.mode === "move" || e.button === 1 || e.shiftKey;
+  // Sin pincel (Klein, por ejemplo) arrastrar siempre mueve la imagen.
+  const moving = (e) => !state.canPaint || brush.mode === "move" || e.button === 1 || e.shiftKey;
   mc.addEventListener("pointerdown", (e) => {
     if (mc.hidden) return;
     e.preventDefault(); e.stopPropagation();
@@ -1359,7 +1382,7 @@ function bind() {
     strokeTo(brushPoint(e));
   });
   mc.addEventListener("pointermove", (e) => {
-    if (!mc.hidden && brush.mode !== "move") {
+    if (!mc.hidden && state.canPaint && brush.mode !== "move") {
       const crop = $("crop").getBoundingClientRect(), ring = $("brushRing");
       ring.style.left = `${e.clientX - crop.left}px`;
       ring.style.top = `${e.clientY - crop.top}px`;
@@ -1403,6 +1426,8 @@ function bind() {
   $("zoomIn").addEventListener("click", () => { const r = $("crop").getBoundingClientRect(); zoomAt(1.35, r.left + r.width / 2, r.top + r.height / 2); });
   $("zoomOut").addEventListener("click", () => { const r = $("crop").getBoundingClientRect(); zoomAt(1 / 1.35, r.left + r.width / 2, r.top + r.height / 2); });
   $("zoomReset").addEventListener("click", resetView);
+  // El encaje depende del tamaño real de la imagen en pantalla, que solo se sabe cuando termina de cargar.
+  $("inputImg").addEventListener("load", () => { if (!$("maskCanvas").hidden) requestAnimationFrame(resetView); });
   $("brushBig").addEventListener("click", openBig);
   $("cropExpand").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); openBig(); });
   mc.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); if (!$("bigDlg").open) openBig(); });
@@ -1417,6 +1442,7 @@ function bind() {
       s.value = Math.max(Number(s.min), Math.min(Number(s.max), Number(s.value) + d));
       s.dispatchEvent(new Event("input"));
     };
+    if (!state.canPaint && "bem[]".includes(k)) return;
     if (k === "b") setTool("paint");
     else if (k === "e") setTool("erase");
     else if (k === "m") setTool("move");
