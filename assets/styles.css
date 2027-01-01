@@ -452,3 +452,5 @@ dialog:has(.dialog.wide) { width: min(640px, calc(100vw - 32px)); }
   padding: 2px 7px; border-radius: 999px; background: rgba(13, 14, 16, 0.85); border: 1px solid var(--line);
   pointer-events: auto; user-select: all;
 }
+
+.warn-text { color: var(--warn); }

@@ -129,6 +129,8 @@ holaaaa ponle gafas d sol pa q no le de el sol
   → hola ponle gafas de sol para que no le de el sol
 ```
 
+**Si se pide traducir y no se puede, la web no genera a ciegas.** Antes el prompt salía en español sin avisar y el modelo hacía poco caso, que es el síntoma típico de «no hace lo que le pido». Ahora se para y se pregunta, y el resultado enseña siempre el texto exacto que recibió el modelo, marcado en naranja si fue sin traducir.
+
 Si el prompt ya viene en inglés no se toca. En «Probar la traducción» puedes ver el texto normalizado y el inglés resultante sin gastar una generación, y el resultado de cada imagen enseña el prompt que se envió de verdad.
 
 ### Por qué hay un Qwen-Image-Edit «sin censura»

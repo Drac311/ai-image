@@ -60,8 +60,8 @@ const MODELS = [
   { id: "qwen-edit", inpaint: true, name: "Qwen-Image-Edit", short: "Qwen Edit", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
     desc: "Edición precisa; muy bueno cambiando texto dentro de la imagen.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
   { id: "chroma", inpaint: true, name: "Chroma1-HD", short: "Chroma", engine: "local", quant: "Q8 · 8 bits", modes: ["generate", "edit"],
-    desc: "Sin censura: reaprende la anatomía y los estilos que FLUX dev no llegó a entrenar.", steps: [10, 50, 26], guidance: [1, 8, 3],
-    negative: true, editMode: "img2img", strength: [0.2, 0.95, 0.6] },
+    desc: "Sin censura: reaprende la anatomía y los estilos que FLUX dev no llegó a entrenar.", steps: [10, 50, 26], guidance: [1, 9, 4],
+    negative: true, editMode: "img2img", strength: [0.2, 0.95, 0.6], guidanceHint: "Súbela a 5 o 6 si no te hace caso; bájala si salen colores quemados." },
   { id: "qwen-edit-ablit", inpaint: true, name: "Qwen-Image-Edit sin censura", short: "Qwen sin censura", engine: "local", quant: "Q4 · 4 bits", modes: ["edit"],
     desc: "El mismo Qwen Edit, con el codificador abliterado: no reinterpreta ni suaviza lo que le pides.", steps: [8, 50, 20], guidance: [1, 8, 4], negative: true },
 ];
@@ -259,6 +259,8 @@ function applyModel() {
     g.min = m.guidance[0]; g.max = m.guidance[1];
     g.value = store.get("guidance:" + m.id, m.guidance[2]);
     $("guidanceOut").textContent = Number(g.value).toFixed(1);
+    $("guidanceHint").textContent = m.guidanceHint
+      || "Cuánto se ciñe al prompt. Súbela si el modelo no te hace caso, bájala si la imagen sale dura o quemada.";
   }
   $("negativeField").hidden = !m.negative;
   if (m.negative) $("negative").value = store.get("negative:" + m.id, "");
@@ -309,6 +311,11 @@ function renderModel(progress) {
   if (m.lowQuota && m.status !== "ready" && !dling && E.storageAdvice) {
     warn.textContent = `Este navegador solo deja guardar ${E.fmtBytes(Math.max(0, m.quota - (m.usage || 0)))} para esta web, ` +
       `y el modelo necesita ${E.fmtBytes(m.total)}. No depende de tu disco. ${E.storageAdvice()}`;
+    warn.hidden = false;
+  } else if (m.status === "ready") {
+    // Klein lleva un codificador de texto diminuto: conviene decirlo antes de que parezca un fallo.
+    warn.textContent = "Klein entiende el texto con un codificador muy pequeño, así que se salta los detalles " +
+      "y los prompts largos. Para que se respete lo que pides, usa Chroma o FLUX dev en tu equipo.";
     warn.hidden = false;
   } else warn.hidden = true;
   btn.disabled = !!state.support?.reason || !!state.job || (!!state.downloading && !dling);
@@ -969,6 +976,18 @@ async function run() {
 
   const english = await translating;
   const promptUsed = english && english.trim() && english.trim() !== prompt ? english.trim() : prompt;
+
+  // Si se pidió traducir y no se pudo, el prompt llegaría en español y el modelo haría poco caso.
+  // Antes eso pasaba en silencio y la imagen salía igual: ahora se avisa y decide el usuario.
+  if ($("translate").checked && promptUsed === prompt && !TR.looksEnglish(prompt)) {
+    setProgress({ text: "", fraction: null });
+    const go = await confirmDialog(
+      "El prompt iría en español",
+      "No se pudo traducir, así que el modelo recibiría el texto en español y es casi seguro que no haga lo que le pides: estos modelos entienden el inglés mucho mejor. Descarga el traductor desde «Traducir al inglés», o escribe el prompt en inglés.",
+      "Generar igualmente",
+    );
+    if (!go) { finishJob(); return; }
+  }
   const englishNeg = await translatingNeg;
   const negativeUsed = englishNeg && englishNeg.trim() ? englishNeg.trim() : negative;
   const meta = { mode: state.mode, model: m.id, prompt, promptUsed, width, height, steps, size: $("size").value, inputBlob: reference };
@@ -1177,8 +1196,13 @@ function showItem(item) {
   $("resultInfo").innerHTML =
     `<strong>${kind}</strong>${mname ? " · " + escapeHtml(mname) : ""} · ${item.width}×${item.height} · ${item.steps} pasos · semilla ${item.seed}${secs}<br>` +
     `<span title="${escapeHtml(item.prompt)}">${escapeHtml(truncate(item.prompt, 120))}</span>` +
-    (item.promptUsed && item.promptUsed !== item.prompt
-      ? `<br><span class="muted" title="${escapeHtml(item.promptUsed)}">Enviado al modelo: ${escapeHtml(truncate(item.promptUsed, 120))}</span>` : "");
+    // Siempre se enseña lo que recibió el modelo: es lo primero que hay que mirar cuando el
+    // resultado no se parece a lo pedido, y si fue en español ya explica casi siempre el porqué.
+    (item.promptUsed
+      ? `<br><span class="${TR.looksEnglish(item.promptUsed) ? "muted" : "warn-text"}" title="${escapeHtml(item.promptUsed)}">` +
+        `Enviado al modelo: ${escapeHtml(truncate(item.promptUsed, 120))}` +
+        (TR.looksEnglish(item.promptUsed) ? "" : " · sin traducir, por eso puede no hacerte caso") +
+        `</span>` : "");
   $("downloadBtn").href = state.resultUrl;
   $("downloadBtn").download = `ai-image_${item.model || item.mode}_${item.seed}.png`;
   showError("");
